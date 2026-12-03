@@ -17,8 +17,13 @@
 
 ## Как работаем
 - Перед большой фичей — коротко изложить, как понял, и предложить варианты; мелкие правки — сразу.
-- Выпуск: `version.py` (VERSION, RELEASE_DATE, CHANGES) + `CHANGELOG.md`, слить в `main` — GitHub соберёт
-  .exe (release.yml) и образ ghcr (docker.yml).
+- Каждое согласованное изменение заканчивается выпуском **без отдельного вопроса** (пользователь так попросил):
+  `version.py` (VERSION, RELEASE_DATE, CHANGES) + `CHANGELOG.md` → PR в `main` → сразу merge самому (`gh api`).
+  GitHub соберёт .exe (release.yml) и образ ghcr (docker.yml). Пользователю сказать: OMV → Compose → Files →
+  `characteristics` → **Pull**, затем **Up**.
+- Сервер: OMV, контейнер Tailscale `tailscale`; правило `docker exec tailscale tailscale serve --bg --https=8444
+  http://127.0.0.1:8768`, адрес https://kucha.tailc40790.ts.net:8444/. `tailscale serve reset` нельзя
+  (там правила rFBS на 443 и Поставок на 8443).
 - Перед выпуском: `python -m unittest discover -s tests`.
 
 ## Не проверено на настоящем Озоне
