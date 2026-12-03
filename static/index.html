@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Характеристики Ozon</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <div class="brand"><img src="icon.svg" alt="" class="logo"><div><b>Характеристики Ozon</b><span>объёмы без повторов</span></div></div>
+    <nav class="tabs">
+      <button data-tab="main" class="on">Товары</button>
+      <button data-tab="journal">Журнал</button>
+      <button data-tab="settings">Настройки</button>
+    </nav>
+    <div class="shop">
+      <select id="shopSel" title="Магазин"></select>
+      <button class="icon-btn" id="quitBtn" title="Закрыть программу">⏻</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <!-- ======================= ТОВАРЫ ======================= -->
+  <section id="tab-main" class="tab">
+    <div id="demoNote" class="banner hidden"><b>Демо-режим.</b> Запросы идут в демо-Озон внутри программы — в настоящий магазин ничего не отправляется.</div>
+    <div id="keyNote" class="banner warn hidden">Чтобы начать, укажите Client-Id и API-ключ во вкладке «Настройки».</div>
+
+    <div class="card">
+      <div class="card-h"><span class="step">1</span><div><h2>Категория и характеристика</h2><p class="sub" id="catSub">Сначала загрузите товары магазина из Озона</p></div>
+        <div class="actions"><button class="btn soft" id="loadBtn">Загрузить товары из Озона</button></div>
+      </div>
+      <div class="form3">
+        <label class="fld">Категория<select id="catSel"></select></label>
+        <label class="fld">Характеристика<select id="attrSel"></select></label>
+        <div class="fld">&nbsp;<div class="row tight"><button class="btn ghost sm" id="dictBtn" title="Заново получить из Озона список допустимых значений характеристики">↻ Обновить справочник</button></div></div>
+      </div>
+      <div id="jobBox" class="hidden"><div class="progress"><i style="width:100%" class="indet"></i></div><div class="log" id="jobLog"></div></div>
+    </div>
+
+    <div class="card hidden" id="viewCard">
+      <div class="card-h"><span class="step">2</span><div><h2>Товары по партиям</h2><p class="sub" id="viewSub"></p></div>
+        <div class="actions">
+          <button class="btn primary" id="autoBtn" title="Самая свежая партия — точный объём, каждая следующая — на ступень менее точно: 32 ГБ → 32 МБ → 32 ТБ → 32 КБ → 31 ГБ… Пришла новая партия — все остальные сдвигаются на ступень">⚡ Автоматически: сдвинуть партии</button>
+          <button class="btn ghost" id="resetBtn">Сбросить изменения</button>
+        </div>
+      </div>
+      <div class="opts">
+        <label class="switch"><input type="checkbox" id="onlyCh"><span class="sw"></span>Только изменения и повторы</label>
+        <input id="search" class="grow" placeholder="Поиск: название, SKU, артикул">
+      </div>
+      <div id="selBar" class="selbar hidden">
+        <b id="selCnt"></b>
+        <button class="btn soft sm" data-bulk="exact">Точный объём</button>
+        <button class="btn soft sm" data-bulk="u:МБ">→ МБ</button>
+        <button class="btn soft sm" data-bulk="u:ГБ">→ ГБ</button>
+        <button class="btn soft sm" data-bulk="u:ТБ">→ ТБ</button>
+        <button class="btn soft sm" data-bulk="u:КБ">→ КБ</button>
+        <button class="btn soft sm" data-bulk="near">Ближайшее свободное</button>
+        <button class="btn ghost sm" data-bulk="keep">Оставить как есть</button>
+        <button class="btn ghost sm" data-bulk="move">В партию…</button>
+        <button class="btn ghost sm" data-bulk="never">Не трогать</button>
+        <button class="btn ghost sm" data-bulk="unnever">Можно менять</button>
+        <span class="link small" id="selNone">снять выбор</span>
+      </div>
+      <div class="scroll"><table class="grid vt" id="vt"></table></div>
+    </div>
+  </section>
+
+  <!-- ======================= ЖУРНАЛ ======================= -->
+  <section id="tab-journal" class="tab hidden">
+    <div id="jList">
+      <div class="page-h"><h1>Журнал изменений</h1></div>
+      <div class="blist" id="jItems"></div>
+    </div>
+    <div id="jOne" class="hidden"></div>
+  </section>
+
+  <!-- ======================= НАСТРОЙКИ ======================= -->
+  <section id="tab-settings" class="tab hidden">
+    <div class="settings">
+      <div class="card">
+        <div class="card-h"><div><h2>Магазин</h2><p class="sub">Ключ берётся в кабинете Ozon: Настройки → Seller API. Нужны роли «Product» и «Description Category»</p></div></div>
+        <div class="form2">
+          <label class="fld">Название<input id="sName"></label>
+          <label class="fld">Client-Id<input id="sClient" autocomplete="off"></label>
+          <label class="fld">API-ключ<input id="sKey" type="password" autocomplete="new-password"></label>
+          <label class="switch self-end"><input type="checkbox" id="sDemo"><span class="sw"></span>Демо-режим</label>
+        </div>
+        <div class="row"><button class="btn primary" id="sSave">Сохранить</button><button class="btn soft" id="sCheck">Проверить подключение</button><span id="sMsg" class="muted"></span></div>
+      </div>
+
+      <div class="card">
+        <div class="card-h"><div><h2>Подбор значений</h2><p class="sub">Как программа выбирает значения, когда точный объём уже занят другой карточкой</p></div></div>
+        <div class="form2">
+          <div class="fld">Единицы для «той же цифры» — по приоритету<div id="unitList" class="units"></div>
+            <span class="muted small">32 ГБ → сначала первая включённая единица (32 МБ), потом следующая…</span></div>
+          <div class="fld">
+            <label class="switch"><input type="checkbox" id="sSame"><span class="sw"></span>Та же цифра в другой единице важнее соседних чисел</label>
+            <span class="muted small">Включено: 32 ГБ → 32 МБ → 32 ТБ → 31 ГБ. Выключено: 32 ГБ → 31 ГБ → 33 ГБ…</span>
+            <div class="row tight">Соседние числа — не дальше <input type="number" id="sErr" class="w70" min="0" max="100"> % от объёма</div>
+          </div>
+          <div class="fld">Партия: карточки созданы в пределах<div class="row tight"><input type="number" id="sHours" class="w70" min="1"><span>часов</span></div></div>
+          <div class="fld">Объёмов в одной партии — не больше<div class="row tight"><input type="number" id="sMax" class="w70" min="1"></div></div>
+        </div>
+        <div class="fld" style="margin-top:16px">Не трогать никогда — SKU, артикулы или ID товаров через пробел, запятую или с новой строки
+          <textarea id="sNever" rows="3" placeholder="например: 1300000123 1300000456 MSD-KIN-32G"></textarea></div>
+        <div class="row"><button class="btn primary" id="vSave">Сохранить</button><span id="vMsg" class="muted"></span></div>
+      </div>
+
+      <div class="card">
+        <div class="card-h"><div><h2>О программе</h2><p class="sub" id="aboutSub"></p></div>
+          <div class="actions"><button class="btn soft" id="updCheck">Проверить обновления</button></div></div>
+        <div id="updRes"></div>
+        <details class="changes"><summary>История изменений</summary><div id="changeLog"></div></details>
+      </div>
+
+      <div class="card">
+        <div class="card-h"><div><h2>Данные программы</h2><p class="sub">Ключи, настройки и журнал хранятся в постоянной папке и не пропадают при замене .exe</p></div></div>
+        <div class="dropoff big"><span class="muted" id="dataDir"></span></div>
+        <div class="row">
+          <button class="btn soft" id="dExport">Сохранить копию настроек</button>
+          <button class="btn soft" id="dImport">Загрузить из файла</button>
+          <button class="btn ghost" id="dOpen">Открыть папку</button>
+          <input type="file" id="dFile" accept=".json,application/json" class="hidden">
+        </div>
+        <p class="muted small">Копия настроек содержит API-ключи — храните файл в надёжном месте.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-h"><div><h2>Магазины</h2></div>
+          <div class="actions"><button class="btn soft" id="shopNew">+ Магазин</button><button class="btn ghost" id="shopDemo">+ Демо-магазин</button></div></div>
+        <div id="shops" class="shops"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="actionbar hidden" id="bar">
+  <div class="actionbar-in">
+    <div class="summary">
+      <div class="k"><b id="kCh">0</b><span>изменится</span></div>
+      <div class="k"><b id="kDup">0</b><span>повторов</span></div>
+      <div class="k"><b id="kNever">0</b><span>не трогать</span></div>
+      <div class="k"><b id="kTotal">0</b><span>товаров в категории</span></div>
+    </div>
+    <button class="btn primary lg" id="applyBtn">Проверить и применить</button>
+  </div>
+</div>
+
+<footer class="foot-bar"><span id="verTxt"></span><a class="link" id="verUpd" target="_blank" rel="noopener"></a></footer>
+
+<div id="modal" class="modal hidden"><div class="modal-box"><div id="modalBody"></div>
+  <div class="row r"><button class="btn ghost" id="modalNo">Отмена</button><button class="btn primary" id="modalYes">Да</button></div></div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="app.js"></script>
+</body>
+</html>

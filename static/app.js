@@ -1,0 +1,512 @@
+"use strict";
+/* Характеристики Ozon — интерфейс. Без внешних библиотек. */
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (n) => Number(n || 0).toLocaleString("ru-RU");
+
+let APP = { profile: null, profiles: [], catalog: null, server: false };
+let VIEW = null;          // категория: товары, варианты значений, партии, автоподбор
+let CH = {};              // ручные изменения: pid → индекс варианта
+let SEL = new Set();      // выбранные товары
+let jobTimer = null;
+
+/* ---------------- служебное ---------------- */
+async function api(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  let js = {};
+  try { js = await r.json(); } catch (e) { /* пусто */ }
+  if (!r.ok) throw new Error(js.error || `Ошибка ${r.status}`);
+  return js;
+}
+function toast(msg, err) {
+  const t = $("#toast");
+  t.textContent = msg; t.className = "toast" + (err ? " err" : "");
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add("hidden"), err ? 7000 : Math.max(3000, String(msg).length * 60));
+}
+function modal(html, yes = "Да", opts = {}) {
+  return new Promise((res) => {
+    const box = $(".modal-box");
+    box.classList.toggle("wide", !!opts.wide);
+    $("#modalBody").innerHTML = html; $("#modalYes").textContent = yes;
+    $("#modalYes").classList.toggle("hidden", !yes);
+    $("#modalNo").textContent = opts.no || "Отмена";
+    $("#modalNo").classList.toggle("hidden", !!opts.okOnly);
+    $("#modal").classList.remove("hidden");
+    const done = (v) => { $("#modal").classList.add("hidden"); $("#modalYes").onclick = $("#modalNo").onclick = null; res(v); };
+    $("#modalYes").onclick = () => done(true); $("#modalNo").onclick = () => done(false);
+  });
+}
+function lsGet(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
+function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* нет хранилища */ } }
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+const dt = (s) => { if (!s) return ""; const d = new Date(s); return isNaN(d) ? s : d.toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }); };
+
+/* задача на сервере: ждём окончания, показываем журнал шагов */
+function runJob(jid, logEl) {
+  return new Promise((res, rej) => {
+    const tick = async () => {
+      try {
+        const j = await api("/api/job", { id: jid });
+        if (logEl) { logEl.innerHTML = j.log.map((l) => `<div>${esc(l)}</div>`).join(""); logEl.scrollTop = 1e9; }
+        if (j.state === "run") { jobTimer = setTimeout(tick, 600); return; }
+        if (j.state === "error") rej(new Error(j.error)); else res(j.result);
+      } catch (e) { rej(e); }
+    };
+    tick();
+  });
+}
+
+/* ---------------- вкладки ---------------- */
+function showTab(name) {
+  $$(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+  $$(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== "tab-" + name));
+  $("#bar").classList.toggle("hidden", name !== "main" || !VIEW);
+  lsSet("tab", name);
+  if (name === "journal") loadJournal();
+  if (name === "settings") renderSettings();
+}
+$$(".tabs button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
+
+/* ---------------- состояние ---------------- */
+async function loadState() {
+  const s = await api("/api/state");
+  APP = { ...APP, ...s };
+  document.body.classList.toggle("server", !!s.server);
+  $("#shopSel").innerHTML = s.profiles.map((p) => `<option value="${esc(p.id)}" ${p.id === s.profile.id ? "selected" : ""}>${esc(p.name)}${p.demo ? " (демо)" : ""}</option>`).join("");
+  $("#demoNote").classList.toggle("hidden", !s.profile.demo);
+  $("#keyNote").classList.toggle("hidden", !!(s.profile.demo || (s.profile.client_id && s.profile.api_key_set)));
+  $("#verTxt").textContent = `Характеристики Ozon ${s.version.version} от ${s.version.date.split("-").reverse().join(".")}`;
+  renderCatalog();
+}
+$("#shopSel").onchange = async (e) => {
+  await api("/api/profile/select", { id: e.target.value });
+  VIEW = null; CH = {}; SEL.clear(); $("#viewCard").classList.add("hidden");
+  await init();
+};
+
+function renderCatalog() {
+  const c = APP.catalog;
+  $("#catSub").textContent = c.loaded_at ? `Товаров в магазине: ${fmt(c.count)} · загружено ${c.loaded_at}` : "Сначала загрузите товары магазина из Озона";
+  $("#loadBtn").textContent = c.loaded_at ? "↻ Обновить из Озона" : "Загрузить товары из Озона";
+  const saved = lsGet("cat:" + APP.profile.id);
+  $("#catSel").innerHTML = c.categories.length
+    ? c.categories.map((x) => `<option value="${esc(x.key)}" ${x.key === saved ? "selected" : ""}>${esc(x.title)} — ${x.count} шт${x.category ? " · " + esc(x.category) : ""}</option>`).join("")
+    : `<option value="">— нет товаров —</option>`;
+  $("#attrSel").innerHTML = "";
+}
+
+$("#loadBtn").onclick = async () => {
+  const btn = $("#loadBtn"); btn.disabled = true;
+  $("#jobBox").classList.remove("hidden");
+  try {
+    const { job } = await api("/api/catalog/load");
+    const r = await runJob(job, $("#jobLog"));
+    toast(`Загружено товаров: ${r.count}`);
+    await loadState(); await loadAttrs();
+    $("#jobBox").classList.add("hidden");
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false;
+};
+
+async function loadAttrs(refresh) {
+  const key = $("#catSel").value;
+  if (!key) return;
+  lsSet("cat:" + APP.profile.id, key);
+  try {
+    const r = await api("/api/category/attrs", { key, refresh: !!refresh });
+    $("#attrSel").innerHTML = `<option value="">— выберите —</option>` + r.attrs.map((a) => `<option value="${a.id}" ${a.id === r.chosen ? "selected" : ""}>${esc(a.name)}${a.dictionary_id ? "" : " (свободный ввод)"}</option>`).join("");
+    if (r.chosen) await loadView();
+  } catch (e) { toast(e.message, true); $("#attrSel").innerHTML = `<option value="">${esc(e.message)}</option>`; }
+}
+$("#catSel").onchange = () => { CH = {}; SEL.clear(); loadAttrs(); };
+$("#attrSel").onchange = () => { CH = {}; SEL.clear(); loadView(); };
+$("#dictBtn").onclick = () => loadView(true);
+
+async function loadView(refresh) {
+  const key = $("#catSel").value, attr_id = +$("#attrSel").value;
+  if (!key || !attr_id) { VIEW = null; $("#viewCard").classList.add("hidden"); $("#bar").classList.add("hidden"); return; }
+  try {
+    $("#viewSub").textContent = "Загружаю…";
+    VIEW = await api("/api/category/view", { key, attr_id, refresh: !!refresh });
+    // ручные изменения, которые уже совпали с текущим значением, не нужны
+    for (const pid of Object.keys(CH)) { const r = rowBy(pid); if (!r || !isChange(r)) delete CH[pid]; }
+    $("#viewCard").classList.remove("hidden"); $("#bar").classList.toggle("hidden", !$("#tab-main") || $("#tab-main").classList.contains("hidden"));
+    renderView();
+  } catch (e) { toast(e.message, true); $("#viewSub").textContent = e.message; }
+}
+
+/* ---------------- расчёты ---------------- */
+const rowBy = (pid) => VIEW.rows.find((r) => String(r.pid) === String(pid));
+const opt = (i) => VIEW.options[i];
+function finalOf(r) {           // значение после применения
+  if (CH[r.pid] !== undefined) { const o = opt(CH[r.pid]); return { k: o.k, t: o.t, id: o.id }; }
+  return { k: r.cur.k, t: r.cur.t };
+}
+function isChange(r) {
+  if (CH[r.pid] === undefined) return false;
+  const o = opt(CH[r.pid]);
+  return o.k !== r.cur.k || (o.id && !r.cur.raw.some((v) => v.dictionary_value_id === o.id));
+}
+function usage() {               // ключ значения → товары, у которых оно будет
+  const m = new Map();
+  for (const r of VIEW.rows) { const f = finalOf(r); if (!f.k) continue; if (!m.has(f.k)) m.set(f.k, []); m.get(f.k).push(r); }
+  return m;
+}
+const TIER = ["точно", "та же цифра", "", "та же цифра"];
+function candLabel(c) { const o = opt(c[0]); return `${o.t}${c[1] === 2 ? ` · ±${String(c[2]).replace(".", ",")}%` : TIER[c[1]] ? " · " + TIER[c[1]] : ""}`; }
+
+/* ---------------- таблица ---------------- */
+function renderView() {
+  const v = VIEW, use = usage();
+  const q = $("#search").value.trim().toLowerCase(), only = $("#onlyCh").checked;
+  const nb = v.batches.length;
+  $("#viewSub").textContent = `«${v.attr.name}» · ${v.attr.dictionary_id ? `значений в справочнике: ${fmt(v.dict_size)}` : "свободный ввод"} · партий: ${nb}`;
+  let html = `<thead><tr><th class="ck"><input type="checkbox" id="ckAll"></th><th>Товар</th><th style="width:90px">Объём</th><th style="width:110px">Сейчас</th><th style="width:240px">Станет</th><th style="width:220px">Статус</th></tr></thead>`;
+  const byBatch = new Map(v.batches.map((b) => [b.id, []]));
+  for (const r of v.rows) { if (!byBatch.has(r.batch)) byBatch.set(r.batch, []); byBatch.get(r.batch).push(r); }
+  let shown = 0;
+  v.batches.forEach((b, bi) => {
+    const rows = byBatch.get(b.id).filter((r) => {
+      if (q && !`${r.name} ${r.sku} ${r.offer_id} ${r.pid}`.toLowerCase().includes(q)) return false;
+      if (only && !isChange(r) && (use.get(finalOf(r).k) || []).length < 2) return false;
+      return true;
+    });
+    if (!rows.length) return;
+    shown += rows.length;
+    const allSel = rows.every((r) => SEL.has(r.pid));
+    html += `<tbody><tr class="bh"><td class="ck"><input type="checkbox" data-bsel="${esc(b.id)}" ${allSel ? "checked" : ""}></td><td colspan="5">Партия ${b.n}<span class="muted">${b.from === b.date ? b.date : b.from + " – " + b.date} · ${b.count} шт</span>${bi === 0 ? '<span class="tag">самая свежая</span>' : ""}${b.manual ? '<span class="chip plain">своя</span>' : ""}<span class="vols">${esc(b.vols.join(" · "))}</span></td></tr>`;
+    for (const r of rows) html += rowHtml(r, use);
+    html += `</tbody>`;
+  });
+  if (!shown) html += `<tbody><tr class="empty"><td colspan="6">${q || only ? "Ничего не найдено" : "В категории нет товаров"}</td></tr></tbody>`;
+  $("#vt").innerHTML = html;
+  renderSummary(use);
+}
+function rowHtml(r, use) {
+  const f = finalOf(r), ch = isChange(r), who = (use.get(f.k) || []).filter((x) => x.pid !== r.pid);
+  const dup = who.length > 0;
+  let st;
+  if (r.never) st = '<span class="chip">не трогать</span>';
+  else if (!r.actual) st = '<span class="chip warn">нет объёма в названии</span>';
+  else if (!r.cands.length) st = '<span class="chip warn">нет подходящих значений</span>';
+  else if (dup) st = `<span class="chip err">повтор</span><div class="dup-who" title="${esc(who.map((x) => x.name).join("\n"))}">${esc(who[0].name)}${who.length > 1 ? ` и ещё ${who.length - 1}` : ""}</div>`;
+  else if (ch) st = '<span class="chip run">изменится</span>';
+  else st = '<span class="chip ok">без повторов</span>';
+  let sel = "";
+  if (!r.never && r.cands.length) {
+    const cur = CH[r.pid];
+    const opts = [`<option value="">как сейчас${r.cur.t ? ": " + esc(r.cur.t) : ""}</option>`];
+    for (const c of r.cands) {
+      const o = opt(c[0]);
+      const taken = (use.get(o.k) || []).some((x) => x.pid !== r.pid);
+      opts.push(`<option value="${c[0]}" ${cur === c[0] ? "selected" : ""}>${esc(candLabel(c))}${taken ? " · занято" : ""}</option>`);
+    }
+    sel = `<select data-pid="${r.pid}" class="${ch ? "chg" : ""} ${dup && ch ? "dup" : ""}">${opts.join("")}</select>`;
+  } else sel = `<span class="muted small">—</span>`;
+  return `<tr data-pid="${r.pid}" class="${r.never ? "never" : ""} ${SEL.has(r.pid) ? "sel" : ""}">
+    <td class="ck"><input type="checkbox" data-sel="${r.pid}" ${SEL.has(r.pid) ? "checked" : ""}></td>
+    <td class="nm"><div class="pname" title="${esc(r.name)}">${esc(r.name)}</div><div class="ids">SKU ${esc(r.sku || "—")} · ${esc(r.offer_id)} · создан ${esc(dt(r.created_at))}</div></td>
+    <td class="vol">${r.actual ? esc(r.actual.t) : '<span class="muted">?</span>'}</td>
+    <td class="cur ${dup && !ch ? "dup" : ""}">${esc(r.cur.t || "—")}</td>
+    <td class="nw">${sel}</td>
+    <td class="st">${st}</td></tr>`;
+}
+function renderSummary(use) {
+  use = use || usage();
+  const rows = VIEW.rows;
+  $("#kCh").textContent = rows.filter(isChange).length;
+  $("#kDup").textContent = rows.filter((r) => (use.get(finalOf(r).k) || []).length > 1).length;
+  $("#kNever").textContent = rows.filter((r) => r.never).length;
+  $("#kTotal").textContent = rows.length;
+  $("#applyBtn").disabled = !rows.some(isChange);
+  $("#selBar").classList.toggle("hidden", !SEL.size);
+  $("#selCnt").textContent = `Выбрано: ${SEL.size}`;
+}
+
+$("#vt").addEventListener("change", (e) => {
+  const t = e.target;
+  if (t.matches("select[data-pid]")) {
+    if (t.value === "") delete CH[t.dataset.pid]; else CH[t.dataset.pid] = +t.value;
+    renderView();
+  } else if (t.matches("[data-sel]")) {
+    const pid = +t.dataset.sel; t.checked ? SEL.add(pid) : SEL.delete(pid); renderView();
+  } else if (t.matches("[data-bsel]")) {
+    for (const r of VIEW.rows) if (r.batch === t.dataset.bsel) t.checked ? SEL.add(r.pid) : SEL.delete(r.pid);
+    renderView();
+  } else if (t.id === "ckAll") {
+    const vis = $$("#vt [data-sel]").map((x) => +x.dataset.sel);
+    for (const pid of vis) t.checked ? SEL.add(pid) : SEL.delete(pid);
+    renderView();
+  }
+});
+$("#search").addEventListener("input", debounce(renderView, 200));
+$("#onlyCh").onchange = renderView;
+$("#selNone").onclick = () => { SEL.clear(); renderView(); };
+
+$("#autoBtn").onclick = () => {
+  CH = {};
+  for (const [pid, oi] of Object.entries(VIEW.plan)) {
+    if (oi === null) continue;
+    CH[pid] = oi;
+    if (!isChange(rowBy(pid))) delete CH[pid];
+  }
+  renderView();
+  const n = Object.keys(CH).length;
+  toast(n ? `Подобрано: изменится ${n} товаров. Проверьте и нажмите «Проверить и применить»` : "Всё уже в порядке — менять нечего");
+};
+$("#resetBtn").onclick = () => { CH = {}; renderView(); };
+
+/* действия для выбранных */
+function sameNumberIn(r, unit) {
+  if (!r.actual) return null;
+  const k = r.actual.k.split("|")[0] + "|" + unit;
+  const c = r.cands.find((c) => opt(c[0]).k === k);
+  if (c) return c[0];
+  const i = VIEW.options.findIndex((o) => o.k === k);
+  return i >= 0 ? i : null;
+}
+$("#selBar").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-bulk]"); if (!b) return;
+  const act = b.dataset.bulk;
+  const rows = VIEW.rows.filter((r) => SEL.has(r.pid));
+  if (act === "never" || act === "unnever") {
+    try {
+      await api("/api/never", { on: act === "never", codes: rows.map((r) => String(r.sku || r.pid)) });
+      for (const r of rows) delete CH[r.pid];
+      toast(act === "never" ? "Добавлено в «Не трогать»" : "Убрано из «Не трогать»"); await loadView();
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
+  if (act === "move") return moveBatch(rows);
+  const editable = rows.filter((r) => !r.never && r.cands.length);
+  let miss = 0;
+  if (act === "keep") editable.forEach((r) => delete CH[r.pid]);
+  else if (act === "exact") editable.forEach((r) => { const c = r.cands.find((c) => c[1] === 0); c ? (CH[r.pid] = c[0]) : miss++; });
+  else if (act.startsWith("u:")) editable.forEach((r) => { const i = sameNumberIn(r, act.slice(2)); i !== null ? (CH[r.pid] = i) : miss++; });
+  else if (act === "near") {
+    // по порядку таблицы (свежие партии первыми), без повторов с остальными товарами
+    const taken = new Set(VIEW.rows.filter((r) => !SEL.has(r.pid) || !editable.includes(r)).map((r) => finalOf(r).k).filter(Boolean));
+    for (const r of editable) {
+      const c = r.cands.find((c) => !taken.has(opt(c[0]).k));
+      if (c) { CH[r.pid] = c[0]; taken.add(opt(c[0]).k); } else miss++;
+    }
+  }
+  for (const r of editable) if (CH[r.pid] !== undefined && !isChange(r)) delete CH[r.pid];
+  renderView();
+  if (miss) toast(`У ${miss} товаров нет такого значения в справочнике Озона`, true);
+});
+
+async function moveBatch(rows) {
+  const opts = VIEW.batches.map((b) => `<option value="${esc(b.id)}">Партия ${b.n} · ${b.date} · ${b.count} шт</option>`).join("");
+  const ok = await modal(`<h3>Перенести в партию</h3><p>Выбрано товаров: ${rows.length}</p>
+    <select id="mvSel" style="width:100%"><option value="new">+ Новая партия</option>${opts}<option value="">Как определит программа (по дате)</option></select>`, "Перенести");
+  if (!ok) return;
+  try {
+    await api("/api/batch/move", { key: VIEW.key, pids: rows.map((r) => r.pid), target: $("#mvSel").value });
+    await loadView();
+  } catch (e) { toast(e.message, true); }
+}
+
+/* ---------------- проверка и применение ---------------- */
+$("#applyBtn").onclick = async () => {
+  const use = usage();
+  const ch = VIEW.rows.filter(isChange);
+  if (!ch.length) return;
+  const dups = VIEW.rows.filter((r) => (use.get(finalOf(r).k) || []).length > 1);
+  const batchN = new Map(VIEW.batches.map((b) => [b.id, b.n]));
+  let rowsHtml = "", lastB = null;
+  for (const r of ch) {
+    if (r.batch !== lastB) { rowsHtml += `<tr class="bh"><td colspan="4">Партия ${batchN.get(r.batch) || ""}</td></tr>`; lastB = r.batch; }
+    const f = finalOf(r);
+    rowsHtml += `<tr><td class="pname" title="${esc(r.name)}">${esc(r.name)}</td><td class="old">${esc(r.cur.t || "—")}</td><td class="arrow">→</td><td class="new">${esc(f.t)}</td></tr>`;
+  }
+  const html = `<h3>Проверка перед записью</h3>
+    <p>Категория: <b>${esc($("#catSel").selectedOptions[0].textContent.split(" — ")[0])}</b> · характеристика <b>«${esc(VIEW.attr.name)}»</b>${APP.profile.demo ? " · <b>демо-магазин</b>" : ""}</p>
+    <p>Изменится товаров: <b>${ch.length}</b>. Названия товаров не меняются. Старые значения сохранятся в журнале — их можно вернуть кнопкой «Откатить».</p>
+    ${dups.length ? `<div class="banner err">После применения останутся повторы у ${dups.length} товаров: ${esc([...new Set(dups.map((r) => finalOf(r).t))].join(", "))}</div>` : `<div class="banner">Повторов в категории не будет.</div>`}
+    <div class="pv"><table class="grid">${rowsHtml}</table></div>`;
+  if (!(await modal(html, `Применить (${ch.length})`, { wide: true }))) return;
+  const changes = ch.map((r) => { const f = finalOf(r); return { pid: r.pid, t: f.t, id: f.id || 0 }; });
+  await runInModal("Меняю характеристики…", () => api("/api/apply", { key: VIEW.key, attr_id: VIEW.attr.id, changes }));
+  CH = {}; SEL.clear(); await loadView();
+};
+
+/* окно с ходом выполнения; по окончании — итог и кнопка «Журнал» */
+async function runInModal(title, start) {
+  $(".modal-box").classList.add("wide");
+  $("#modalBody").innerHTML = `<h3>${esc(title)}</h3><div class="progress"><i style="width:100%" class="indet"></i></div><div class="log" id="mLog"></div>`;
+  $("#modalYes").classList.add("hidden"); $("#modalNo").classList.add("hidden");
+  $("#modal").classList.remove("hidden");
+  let res = null, err = null;
+  try { const { job } = await start(); res = await runJob(job, $("#mLog")); } catch (e) { err = e; }
+  const p = $("#modalBody .progress"); if (p) p.remove();
+  const sum = err ? `<div class="banner err">${esc(err.message)}</div>`
+    : res && res.total !== undefined ? `<div class="banner ${res.ok === res.total ? "" : "warn"}">Изменено ${res.ok} из ${res.total}${res.ok === res.total ? "" : " — подробности в журнале"}</div>`
+    : res && res.same !== undefined ? `<div class="banner">Совпадает с Озоном: ${res.same} из ${res.total}</div>` : "";
+  $("#modalBody").insertAdjacentHTML("beforeend", sum);
+  return new Promise((ok) => {
+    $("#modalYes").textContent = "Закрыть"; $("#modalYes").classList.remove("hidden");
+    $("#modalNo").textContent = "Открыть журнал"; $("#modalNo").classList.toggle("hidden", !(res && res.entry));
+    $("#modalYes").onclick = () => { $("#modal").classList.add("hidden"); ok(res); };
+    $("#modalNo").onclick = () => { $("#modal").classList.add("hidden"); showTab("journal"); showEntry(res.entry); ok(res); };
+  });
+}
+
+/* ---------------- журнал ---------------- */
+const STATUS = { ok: ["ok", "изменено"], failed: ["err", "ошибка"], pending: ["run", "Озон обрабатывает"], skipped: ["", "пропущено"], wait: ["warn", "не отправлено"] };
+async function loadJournal() {
+  $("#jOne").classList.add("hidden"); $("#jList").classList.remove("hidden");
+  try {
+    const r = await api("/api/journal");
+    $("#jItems").innerHTML = r.items.length ? r.items.map((e) => `<div class="bitem j" data-id="${esc(e.id)}">
+      <div><div class="t">${esc(dt(e.time.replace(" ", "T")))}</div><div class="m">${e.kind === "rollback" ? "откат" : "изменение"}${e.demo ? " · демо" : ""}</div></div>
+      <div><div class="t">${esc(e.category)}</div><div class="m">«${esc(e.attr_name)}»</div></div>
+      <div><div class="t">${e.count}</div><div class="m">товаров</div></div>
+      <div class="jstat">${Object.entries(e.stat).map(([k, n]) => `<span class="chip ${(STATUS[k] || [""])[0]}">${(STATUS[k] || ["", k])[1]}: ${n}</span>`).join("")}${e.rolled_back ? '<span class="chip plain">откачено</span>' : ""}</div>
+      <div class="arrow">›</div></div>`).join("") : `<div class="empty-state">Изменений пока не было</div>`;
+    $$("#jItems .bitem").forEach((el) => (el.onclick = () => showEntry(el.dataset.id)));
+  } catch (e) { toast(e.message, true); }
+}
+async function showEntry(id) {
+  let e;
+  try { e = await api("/api/journal/get", { id }); } catch (err) { return toast(err.message, true); }
+  $("#jList").classList.add("hidden"); $("#jOne").classList.remove("hidden");
+  const val = (vs) => (vs || []).map((v) => v.value).filter(Boolean).join(", ") || "—";
+  const canRb = e.items.some((it) => it.status === "ok" || it.status === "pending");
+  $("#jOne").innerHTML = `<div class="back" id="jBack">‹ Журнал</div>
+    <div class="card"><div class="bhead"><h2>${e.kind === "rollback" ? "Откат" : "Изменение"} «${esc(e.attr_name)}» · ${esc(e.category)}</h2>
+      <div class="actions"><button class="btn soft" id="jVerify">Сверить с Озоном</button>${canRb ? `<button class="btn danger" id="jRb">Откатить</button>` : ""}</div></div>
+      <div class="meta"><div class="k"><span>Когда</span><b>${esc(dt(e.time.replace(" ", "T")))}</b></div><div class="k"><span>Товаров</span><b>${e.items.length}</b></div>
+      ${e.verified ? `<div class="k"><span>Сверено</span><b>${esc(dt(e.verified.replace(" ", "T")))}</b></div>` : ""}
+      ${e.rollback_of ? `<div class="k"><span>Откат изменения</span><b class="link" id="jOrig">${esc(e.rollback_of)}</b></div>` : ""}
+      ${e.rolled_back ? `<div class="k"><span>Откачено</span><b class="link" id="jRbLink">${esc(e.rolled_back)}</b></div>` : ""}</div>
+      ${e.rolled_back ? `<div class="banner warn" style="margin-top:14px">Это изменение уже откатывали. Повторный откат снова вернёт старые значения.</div>` : ""}
+    </div>
+    <div class="card"><table class="grid"><thead><tr><th>Товар</th><th>Было</th><th></th><th>Стало</th><th>Статус</th></tr></thead><tbody>
+      ${e.items.map((it) => `<tr><td class="nm"><div class="pname" title="${esc(it.name)}">${esc(it.name)}</div><div class="muted small">SKU ${esc(it.sku || "—")} · ${esc(it.offer_id)}</div></td>
+        <td>${esc(val(it.old))}</td><td class="muted">→</td><td><b>${esc(val(it.new))}</b></td>
+        <td><span class="chip ${(STATUS[it.status] || [""])[0]}">${(STATUS[it.status] || ["", it.status])[1]}</span>${it.error ? `<div class="err-text">${esc(it.error)}</div>` : ""}</td></tr>`).join("")}
+    </tbody></table></div>`;
+  $("#jBack").onclick = loadJournal;
+  if ($("#jOrig")) $("#jOrig").onclick = () => showEntry(e.rollback_of);
+  if ($("#jRbLink")) $("#jRbLink").onclick = () => showEntry(e.rolled_back);
+  $("#jVerify").onclick = async () => { await runInModal("Сверяю с Озоном…", () => api("/api/journal/verify", { id })); showEntry(id); };
+  if ($("#jRb")) $("#jRb").onclick = async () => {
+    const n = e.items.filter((it) => it.status === "ok" || it.status === "pending").length;
+    if (!(await modal(`<h3>Откатить изменение?</h3><p>${n} товарам вернутся значения «Было». Откат тоже попадёт в журнал — его можно отменить так же.</p>`, "Откатить"))) return;
+    const r = await runInModal("Откатываю…", () => api("/api/journal/rollback", { id }));
+    VIEW && loadView();
+    if (r && r.entry) showEntry(r.entry); else showEntry(id);
+  };
+}
+
+/* ---------------- настройки ---------------- */
+let UNITS = [];
+function renderSettings() {
+  const p = APP.profile, s = p.settings;
+  $("#sName").value = p.name || ""; $("#sClient").value = p.client_id || "";
+  $("#sKey").value = ""; $("#sKey").placeholder = p.api_key_set ? "ключ сохранён — введите новый, чтобы заменить" : "";
+  $("#sDemo").checked = !!p.demo;
+  UNITS = s.units.map((u) => ({ u, on: !s.units_off.includes(u) }));
+  renderUnits();
+  $("#sSame").checked = !!s.same_number_first; $("#sErr").value = s.max_error;
+  $("#sHours").value = s.batch_hours; $("#sMax").value = s.batch_max;
+  $("#sNever").value = (p.never || []).join("\n");
+  $("#aboutSub").textContent = `Версия ${APP.version.version} от ${APP.version.date.split("-").reverse().join(".")}`;
+  $("#changeLog").innerHTML = APP.version.changes.map(([v, d, items]) => `<div class="ver"><b>${esc(v)}</b><span>${d.split("-").reverse().join(".")}</span><ul>${items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul></div>`).join("");
+  $("#dataDir").textContent = APP.data_dir;
+  $("#shops").innerHTML = APP.profiles.map((q) => `<div class="shop-row"><b>${esc(q.name)}</b>${q.demo ? '<span class="chip plain">демо</span>' : ""}${q.id === p.id ? '<span class="chip ok">выбран</span>' : ""}
+    <div class="acts">${q.id !== p.id ? `<span class="link" data-pick="${esc(q.id)}">Выбрать</span>` : ""}<span class="link" data-del="${esc(q.id)}" style="color:var(--err)">Удалить</span></div></div>`).join("");
+}
+function renderUnits() {
+  $("#unitList").innerHTML = UNITS.map((x, i) => `<div class="unit-r ${x.on ? "" : "off"}"><span class="n">${i + 1}</span><b>${x.u}</b>
+    <label class="switch"><input type="checkbox" data-uon="${i}" ${x.on ? "checked" : ""}><span class="sw"></span></label>
+    <div class="ud"><button data-uup="${i}" ${i === 0 ? "disabled" : ""}>▲</button><button data-udn="${i}" ${i === UNITS.length - 1 ? "disabled" : ""}>▼</button></div></div>`).join("");
+}
+$("#unitList").addEventListener("click", (e) => {
+  const up = e.target.dataset.uup, dn = e.target.dataset.udn;
+  if (up !== undefined) { const i = +up; [UNITS[i - 1], UNITS[i]] = [UNITS[i], UNITS[i - 1]]; renderUnits(); }
+  if (dn !== undefined) { const i = +dn; [UNITS[i + 1], UNITS[i]] = [UNITS[i], UNITS[i + 1]]; renderUnits(); }
+});
+$("#unitList").addEventListener("change", (e) => { if (e.target.dataset.uon !== undefined) { UNITS[+e.target.dataset.uon].on = e.target.checked; renderUnits(); } });
+$("#vSave").onclick = async () => {
+  try {
+    await api("/api/settings/save", { settings: { units: UNITS.map((x) => x.u), units_off: UNITS.filter((x) => !x.on).map((x) => x.u), same_number_first: $("#sSame").checked, max_error: $("#sErr").value, batch_hours: $("#sHours").value, batch_max: $("#sMax").value }, never: $("#sNever").value });
+    $("#vMsg").textContent = "Сохранено"; setTimeout(() => ($("#vMsg").textContent = ""), 2500);
+    await loadState(); renderSettings(); if (VIEW) loadView();
+  } catch (e) { toast(e.message, true); }
+};
+$("#sSave").onclick = async () => {
+  try {
+    await api("/api/profile/save", { name: $("#sName").value, client_id: $("#sClient").value, api_key: $("#sKey").value, demo: $("#sDemo").checked });
+    $("#sMsg").textContent = "Сохранено"; setTimeout(() => ($("#sMsg").textContent = ""), 2500);
+    await loadState(); renderSettings();
+  } catch (e) { toast(e.message, true); }
+};
+$("#sCheck").onclick = async () => {
+  $("#sMsg").textContent = "Проверяю…";
+  try {
+    const r = await api("/api/check");
+    $("#sMsg").innerHTML = `<span class="good">Подключено.</span> Роли ключа: ${esc(r.roles.join(", ") || "—")}` + (r.missing.length ? `<div class="err-text">Ключу не хватает методов: ${esc(r.missing.join(", "))} — добавьте роль в кабинете Озона</div>` : "");
+  } catch (e) { $("#sMsg").innerHTML = `<span class="err-text">${esc(e.message)}</span>`; }
+};
+$("#shops").addEventListener("click", async (e) => {
+  const pick = e.target.dataset.pick, del = e.target.dataset.del;
+  if (pick) { await api("/api/profile/select", { id: pick }); VIEW = null; CH = {}; $("#viewCard").classList.add("hidden"); await init(); showTab("settings"); }
+  if (del) {
+    const q = APP.profiles.find((x) => x.id === del);
+    if (!(await modal(`<h3>Удалить магазин «${esc(q.name)}»?</h3><p>Ключ и настройки магазина будут удалены из программы. В Озоне ничего не изменится.</p>`, "Удалить"))) return;
+    await api("/api/profile/delete", { id: del }); VIEW = null; $("#viewCard").classList.add("hidden"); await init(); showTab("settings");
+  }
+});
+$("#shopNew").onclick = async () => {
+  if (!(await modal(`<h3>Новый магазин</h3><input id="newShop" placeholder="Название магазина">`, "Создать"))) return;
+  await api("/api/profile/new", { name: ($("#newShop") || {}).value || "" });
+  VIEW = null; $("#viewCard").classList.add("hidden"); await init(); showTab("settings");
+};
+$("#modalBody").addEventListener("input", (e) => { if (e.target.id === "newShop") $("#modalBody").dataset.v = e.target.value; });
+$("#shopDemo").onclick = async () => {
+  await api("/api/profile/new", { name: "Демо-магазин", demo: true });
+  VIEW = null; $("#viewCard").classList.add("hidden"); await init(); showTab("main");
+  $("#loadBtn").click();
+};
+$("#dExport").onclick = () => { const a = document.createElement("a"); a.href = "/export"; document.body.appendChild(a); a.click(); a.remove(); toast("Файл с настройками сохранён в «Загрузки»"); };
+$("#dImport").onclick = () => $("#dFile").click();
+$("#dFile").onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  try { const data = JSON.parse(await f.text()); const r = await api("/api/import", { data }); toast(`Загружено магазинов: ${r.imported}`); await init(); showTab("settings"); }
+  catch (err) { toast(err instanceof SyntaxError ? "Это не файл настроек" : err.message, true); }
+};
+$("#dOpen").onclick = () => api("/api/open").catch((e) => toast(e.message, true));
+$("#quitBtn").onclick = async () => {
+  if (!(await modal("<h3>Закрыть программу?</h3><p>Настройки и журнал сохранятся.</p>", "Закрыть"))) return;
+  try { await api("/api/quit"); document.body.innerHTML = '<div style="display:grid;place-items:center;height:100vh;color:#7b8092;font:15px system-ui">Программа закрыта. Эту вкладку можно закрыть.</div>'; }
+  catch (e) { toast(e.message, true); }
+};
+
+async function checkUpdate(force, quiet) {
+  if (!quiet) $("#updRes").innerHTML = '<div class="upd">Проверяю…</div>';
+  try {
+    const r = await api("/api/update", { force: !!force });
+    const box = r.ok ? (r.newer
+      ? `<div class="upd new"><b>Доступна версия ${esc(r.latest)}</b>${APP.server ? '<span class="muted">обновляется на сервере</span>' : `<a class="btn primary sm" href="${esc(r.url)}" target="_blank" rel="noopener">Скачать</a>`}<a class="link" href="${esc(r.page)}" target="_blank" rel="noopener">Что нового</a></div>`
+      : `<div class="upd">У вас последняя версия (${esc(APP.version.version)})</div>`)
+      : `<div class="upd">Не удалось проверить обновления: ${esc(r.error)}</div>`;
+    if (!quiet || r.newer) $("#updRes").innerHTML = box;
+    const f = $("#verUpd");
+    if (r.ok && r.newer) { f.textContent = APP.server ? `доступна ${r.latest}` : `доступна ${r.latest} — скачать`; f.href = APP.server ? r.page : r.url; }
+    else { f.textContent = ""; f.removeAttribute("href"); }
+  } catch (e) { if (!quiet) $("#updRes").innerHTML = `<div class="upd">${esc(e.message)}</div>`; }
+}
+$("#updCheck").onclick = () => checkUpdate(true);
+
+/* ================= старт ================= */
+async function init() {
+  await loadState();
+  if (APP.catalog.loaded_at) await loadAttrs();
+  const tab = lsGet("tab") || "main";
+  showTab(tab);
+}
+init().then(() => checkUpdate(false, true)).catch((e) => toast(e.message, true));

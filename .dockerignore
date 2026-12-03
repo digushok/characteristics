@@ -1,0 +1,11 @@
+.git
+.github
+data
+build
+dist
+release
+.venv
+__pycache__
+*.pyc
+docs
+server

@@ -1,0 +1,529 @@
+"""Работа с Озоном: товары магазина, характеристики, справочники, применение изменений и откат."""
+import os
+import threading
+import time
+import traceback
+import uuid
+from datetime import datetime
+
+import storage as ST
+import volumes as VO
+from ozon_api import OzonClient, OzonError
+
+LANG = "DEFAULT"
+UPDATE_CHUNK = 100            # товаров в одном запросе /v1/product/attributes/update
+_demo = {}
+
+
+# ------------------------------------------------------------------ клиент
+def make_client(profile):
+    pid = profile["id"]
+    path = ST.shop_dir(pid, "api.log")
+
+    def log(s):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            if os.path.exists(path) and os.path.getsize(path) > 5_000_000:
+                os.replace(path, path + ".old")
+        except OSError:
+            pass
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + s + "\n")
+
+    if profile.get("demo"):
+        import mock_ozon
+        if pid not in _demo:
+            _demo[pid] = mock_ozon.MockOzon(ST.shop_dir(pid, "demo_ozon.json"))
+        return OzonClient("demo", "demo", log=log, demo=_demo[pid], speed=0.02)
+    if not profile.get("client_id") or not profile.get("api_key"):
+        raise OzonError("Укажите Client-Id и API-ключ во вкладке «Настройки»")
+    return OzonClient(profile["client_id"], profile["api_key"], log=log)
+
+
+def _items(js):
+    """Озон в разных версиях кладёт список то в result, то в result.items, то в items."""
+    if isinstance(js, dict):
+        r = js.get("result", js)
+        if isinstance(r, list):
+            return r
+        if isinstance(r, dict):
+            for k in ("items", "products"):
+                if isinstance(r.get(k), list):
+                    return r[k]
+        for k in ("items", "products"):
+            if isinstance(js.get(k), list):
+                return js[k]
+    return []
+
+
+def _last_id(js):
+    if not isinstance(js, dict):
+        return ""
+    r = js.get("result")
+    return str(js.get("last_id") or (r.get("last_id") if isinstance(r, dict) else "") or "")
+
+
+def roles(client):
+    js = client.post("/v1/roles", {})
+    rs = js.get("roles") or (js.get("result") or {}).get("roles") if isinstance(js, dict) else []
+    out = []
+    for r in rs or []:
+        out.append({"name": r.get("name") or "", "methods": r.get("methods") or []})
+    return {"roles": out, "expires_at": js.get("expires_at") if isinstance(js, dict) else None}
+
+
+# ------------------------------------------------------------------ каталог
+def _ts(s):
+    if not s:
+        return 0
+    try:
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return 0
+
+
+def _attrs_map(item):
+    out = {}
+    for a in item.get("attributes") or []:
+        if a.get("complex_id"):
+            continue
+        out[str(a.get("id") or a.get("attribute_id"))] = [
+            {"dictionary_value_id": int(v.get("dictionary_value_id") or 0), "value": str(v.get("value") or "")}
+            for v in a.get("values") or []]
+    return out
+
+
+def read_attributes(client, filt=None, progress=None):
+    """Все товары с характеристиками: /v4/product/info/attributes, страницами по 1000."""
+    out, last = [], ""
+    while True:
+        body = {"filter": dict(filt or {"visibility": "ALL"}), "limit": 1000, "sort_dir": "ASC"}
+        if last:
+            body["last_id"] = last
+        js = client.post("/v4/product/info/attributes", body)
+        items = _items(js)
+        for it in items:
+            out.append({
+                "id": int(it.get("id") or it.get("product_id") or 0),
+                "offer_id": str(it.get("offer_id") or ""),
+                "sku": str(it.get("sku") or ""),
+                "name": str(it.get("name") or ""),
+                "dcid": int(it.get("description_category_id") or 0),
+                "type_id": int(it.get("type_id") or 0),
+                "attrs": _attrs_map(it),
+            })
+        if progress:
+            progress(f"Характеристики товаров: {len(out)}")
+        new_last = _last_id(js)
+        if not items or not new_last or new_last == last or len(items) < 1000:
+            break
+        last = new_last
+    return out
+
+
+def read_info(client, ids, progress=None):
+    """Дата создания и SKU: /v3/product/info/list по 1000 товаров."""
+    out = {}
+    ids = list(ids)
+    for i in range(0, len(ids), 1000):
+        js = client.post("/v3/product/info/list", {"product_id": [str(x) for x in ids[i:i + 1000]]})
+        for it in _items(js):
+            sku = it.get("sku") or next((s.get("sku") for s in it.get("sources") or [] if s.get("sku")), "")
+            out[int(it.get("id") or 0)] = {"created_at": it.get("created_at") or "", "sku": str(sku or ""),
+                                           "archived": bool(it.get("is_archived") or it.get("is_autoarchived"))}
+        if progress:
+            progress(f"Даты создания карточек: {min(i + 1000, len(ids))} из {len(ids)}")
+    return out
+
+
+def read_tree(client):
+    """Названия категорий и типов: {type_id: {"type": ..., "category": ...}}."""
+    js = client.post("/v1/description-category/tree", {"language": LANG})
+    out = {}
+
+    def walk(nodes, cat_name, dcid):
+        for n in nodes or []:
+            if n.get("type_id"):
+                out[f"{dcid}:{n['type_id']}"] = {"type": n.get("type_name") or "", "category": cat_name}
+            name = n.get("category_name") or cat_name
+            walk(n.get("children"), name, n.get("description_category_id") or dcid)
+
+    walk(_items(js), "", 0)
+    return out
+
+
+def load_catalog(pid, progress=None):
+    profile = ST.get_profile(pid)
+    c = make_client(profile)
+    prods = read_attributes(c, progress=progress)
+    info = read_info(c, [p["id"] for p in prods], progress=progress)
+    for p in prods:
+        i = info.get(p["id"]) or {}
+        p["created_at"] = i.get("created_at") or ""
+        p["sku"] = p["sku"] or i.get("sku") or ""
+        p["archived"] = i.get("archived", False)
+    names = {}
+    try:
+        if progress:
+            progress("Названия категорий…")
+        names = read_tree(c)
+    except OzonError as e:
+        if progress:
+            progress(f"Названия категорий не получены ({e}) — нужна роль ключа «Description Category»")
+    cat = {"loaded_at": time.strftime("%Y-%m-%d %H:%M"), "products": prods, "names": names}
+    ST.save(pid, "catalog.json", cat)
+    return cat
+
+
+def catalog(pid):
+    return ST.load(pid, "catalog.json", {"loaded_at": None, "products": [], "names": {}})
+
+
+def cat_key(p):
+    return f"{p['dcid']}:{p['type_id']}"
+
+
+def categories(cat):
+    cnt = {}
+    for p in cat["products"]:
+        k = cat_key(p)
+        cnt[k] = cnt.get(k, 0) + 1
+    out = []
+    for k, n in cnt.items():
+        nm = (cat.get("names") or {}).get(k) or {}
+        title = nm.get("type") or nm.get("category") or f"Категория {k}"
+        out.append({"key": k, "title": title, "category": nm.get("category") or "", "count": n})
+    out.sort(key=lambda x: (-x["count"], x["title"]))
+    return out
+
+
+# ------------------------------------------------------------------ характеристики и справочник
+def _split(key):
+    a, b = key.split(":")
+    return int(a), int(b)
+
+
+def attributes(pid, key, refresh=False):
+    name = f"attrs_{key.replace(':', '_')}.json"
+    cached = ST.load(pid, name)
+    if cached and not refresh:
+        return cached
+    dcid, tid = _split(key)
+    js = make_client(ST.get_profile(pid)).post("/v1/description-category/attribute",
+                                               {"description_category_id": dcid, "type_id": tid, "language": LANG})
+    out = [{"id": int(a.get("id")), "name": a.get("name") or "", "dictionary_id": int(a.get("dictionary_id") or 0),
+            "is_collection": bool(a.get("is_collection")), "type": a.get("type") or "",
+            "group": a.get("group_name") or "", "required": bool(a.get("is_required"))} for a in _items(js)]
+    ST.save(pid, name, out)
+    return out
+
+
+def guess_attribute(attrs):
+    for words in (("объем", "памят"), ("объём", "памят"), ("емкост",), ("ёмкост",), ("объем",), ("объём",)):
+        for a in attrs:
+            n = a["name"].lower()
+            if all(w in n for w in words):
+                return a["id"]
+    return None
+
+
+def dictionary(pid, key, attr, refresh=False):
+    """Все значения справочника характеристики: [{id, value}]."""
+    name = f"dict_{key.replace(':', '_')}_{attr['id']}.json"
+    cached = ST.load(pid, name)
+    if cached and not refresh:
+        return cached["values"]
+    dcid, tid = _split(key)
+    c = make_client(ST.get_profile(pid))
+    vals, last = [], 0
+    while len(vals) < 50000:
+        js = c.post("/v1/description-category/attribute/values", {
+            "attribute_id": attr["id"], "description_category_id": dcid, "type_id": tid,
+            "language": LANG, "last_value_id": last, "limit": 2000})
+        page = _items(js)
+        vals += [{"id": int(v.get("id")), "value": str(v.get("value") or "")} for v in page]
+        if not page or not js.get("has_next"):
+            break
+        last = vals[-1]["id"]
+    ST.save(pid, name, {"loaded_at": time.strftime("%Y-%m-%d %H:%M"), "values": vals})
+    return vals
+
+
+# ------------------------------------------------------------------ экран категории
+def _never_set(profile):
+    return {str(x).strip() for x in profile.get("never") or [] if str(x).strip()}
+
+
+def is_never(p, never):
+    return str(p["id"]) in never or (p.get("sku") and str(p["sku"]) in never) or (p.get("offer_id") in never)
+
+
+def _cur_text(vals):
+    return ", ".join(v["value"] for v in vals or [] if v.get("value"))
+
+
+def category_view(pid, key, attr_id, refresh_dict=False):
+    profile = ST.get_profile(pid)
+    s = profile["settings"]
+    cat = catalog(pid)
+    prods = [p for p in cat["products"] if cat_key(p) == key]
+    attrs = attributes(pid, key)
+    attr = next((a for a in attrs if a["id"] == int(attr_id)), None)
+    if not attr:
+        raise OzonError("Нет такой характеристики в этой категории")
+    never = _never_set(profile)
+    cset = profile["cats"].get(key) or {}
+    overrides = {int(k): v for k, v in (cset.get("overrides") or {}).items()}
+
+    # варианты значений
+    options, okeys = [], {}
+
+    def add_opt(text, vid, vol=None):
+        k = VO.key_of(vol) if vol else VO.value_key(text)
+        if not k or k in okeys:
+            return okeys.get(k)
+        okeys[k] = len(options)
+        options.append({"k": k, "t": text, "id": vid, "vol": vol})
+        return okeys[k]
+
+    if attr["dictionary_id"]:
+        for v in dictionary(pid, key, attr, refresh_dict):
+            vol = VO.parse(v["value"]) if not VO.value_key(v["value"]).startswith("txt:") else None
+            add_opt(v["value"], v["id"], vol)
+    rows, brow = [], []
+    aid = str(attr["id"])
+    for p in prods:
+        actual = VO.parse(p["name"])
+        cur = p["attrs"].get(aid) or []
+        ct = _cur_text(cur)
+        row = {"pid": p["id"], "sku": p.get("sku") or "", "offer_id": p["offer_id"], "name": p["name"],
+               "created_at": p.get("created_at") or "", "created": _ts(p.get("created_at")),
+               "actual": {"k": VO.key_of(actual), "t": VO.text_of(actual)} if actual else None,
+               "cur": {"t": ct, "k": VO.value_key(ct) if len(cur) <= 1 else "txt:" + ct.lower(), "raw": cur},
+               "never": bool(is_never(p, never)), "archived": p.get("archived", False)}
+        if not attr["dictionary_id"] and actual:
+            for v in VO.generate(actual, s):
+                add_opt(VO.text_of(v), 0, v)
+        rows.append((row, actual))
+        brow.append({"pid": p["id"], "created": row["created"], "vkey": row["actual"]["k"] if actual else None})
+
+    of, groups = VO.make_batches(brow, s, overrides)
+    batches = []
+    for n, g in enumerate(groups):
+        vols = sorted({m["vkey"] for m in g["members"] if m["vkey"]},
+                      key=lambda k: VO.size(VO.Vol(float(k.split("|")[0].replace(",", ".")), k.split("|")[1])))
+        batches.append({"id": g["id"], "n": len(groups) - n, "date": time.strftime("%d.%m.%Y", time.localtime(g["newest"])) if g["newest"] else "",
+                        "from": time.strftime("%d.%m.%Y", time.localtime(g["start"])) if g["start"] else "",
+                        "count": len(g["members"]), "manual": g["id"].startswith("m:"),
+                        "vols": [k.replace("|", " ") for k in vols]})
+    border = {g["id"]: i for i, g in enumerate(groups)}
+
+    out_rows, reserved, order, cands_k = [], set(), [], {}
+    for row, actual in rows:
+        row["batch"] = of.get(row["pid"])
+        cl = VO.candidates(actual, options, s) if actual else []
+        row["cands"] = [[i, r[0], round(r[1] * 100, 1)] for i, r in cl]
+        managed = actual and not row["never"] and cl
+        if managed:
+            cands_k[row["pid"]] = [(i, options[i]["k"], r[0]) for i, r in cl]
+            order.append((border.get(row["batch"], 999), VO.size(actual), row["pid"]))
+        elif row["cur"]["k"]:
+            reserved.add(row["cur"]["k"])
+        row["managed"] = bool(managed)
+        out_rows.append(row)
+    order.sort()
+    plan = VO.auto_plan([x[2] for x in order], cands_k, reserved)
+
+    out_rows.sort(key=lambda r: (border.get(r["batch"], 999), VO.size(VO.parse(r["actual"]["t"])) if r["actual"] else 0, r["pid"]))
+    return {
+        "key": key, "attr": attr, "settings": s,
+        "options": [{"k": o["k"], "t": o["t"], "id": o["id"]} for o in options],
+        "rows": out_rows, "batches": batches, "plan": {str(k): v for k, v in plan.items()},
+        "dict_size": len(options) if attr["dictionary_id"] else None,
+        "loaded_at": cat.get("loaded_at"),
+    }
+
+
+# ------------------------------------------------------------------ фоновые задачи
+JOBS = {}
+
+
+def start_job(title, fn):
+    jid = uuid.uuid4().hex[:8]
+    job = {"id": jid, "title": title, "state": "run", "log": [], "result": None, "error": None, "started": time.time()}
+    JOBS[jid] = job
+
+    def progress(msg):
+        job["log"].append(time.strftime("%H:%M:%S ") + msg)
+        job["log"] = job["log"][-200:]
+
+    def run():
+        try:
+            job["result"] = fn(progress)
+            job["state"] = "done"
+        except OzonError as e:
+            job["error"] = str(e)
+            job["state"] = "error"
+        except Exception as e:
+            traceback.print_exc()
+            job["error"] = f"Внутренняя ошибка: {e}"
+            job["state"] = "error"
+
+    threading.Thread(target=run, daemon=True).start()
+    return jid
+
+
+def busy():
+    return any(j["state"] == "run" for j in JOBS.values())
+
+
+# ------------------------------------------------------------------ применение
+def _err_text(errors):
+    out = []
+    for e in errors or []:
+        if isinstance(e, dict):
+            if str(e.get("level", "")).lower() in ("warning", "warn", "error_level_warning"):
+                continue
+            out.append(e.get("message") or e.get("description") or e.get("code") or str(e))
+        else:
+            out.append(str(e))
+    return "; ".join(x for x in out if x)
+
+
+def _send(client, attr_id, items, progress):
+    """items: [{offer_id, values}] → {offer_id: (status, error)}."""
+    res = {}
+    for i in range(0, len(items), UPDATE_CHUNK):
+        part = items[i:i + UPDATE_CHUNK]
+        body = {"items": [{"offer_id": it["offer_id"], "attributes": [
+            {"id": int(attr_id), "complex_id": 0, "values": it["values"]}]} for it in part]}
+        js = client.post("/v1/product/attributes/update", body)
+        task = js.get("task_id") or (js.get("result") or {}).get("task_id") if isinstance(js, dict) else None
+        if progress:
+            progress(f"Отправлено {min(i + UPDATE_CHUNK, len(items))} из {len(items)}, задача Озона {task}")
+        if not task:
+            for it in part:
+                res[it["offer_id"]] = ("failed", f"Озон не вернул номер задачи: {js}")
+            continue
+        t0 = time.time()
+        while True:
+            js = client.post("/v1/product/import/info", {"task_id": task})
+            st = {str(x.get("offer_id")): x for x in _items(js)}
+            pending = [o for o in (it["offer_id"] for it in part)
+                       if str((st.get(o) or {}).get("status", "pending")).lower() in ("pending", "processing", "in_progress", "")]
+            if not pending or time.time() - t0 > 180:
+                break
+            client.sleep(3 * client.speed)
+        for it in part:
+            x = st.get(it["offer_id"])
+            if not x:
+                res[it["offer_id"]] = ("pending", "Озон ещё обрабатывает — нажмите «Сверить с Озоном» позже")
+                continue
+            s = str(x.get("status") or "").lower()
+            err = _err_text(x.get("errors"))
+            if s in ("imported", "processed", "success", "skipped"):
+                res[it["offer_id"]] = ("ok", err)
+            elif s in ("pending", "processing", "in_progress"):
+                res[it["offer_id"]] = ("pending", "Озон ещё обрабатывает — нажмите «Сверить с Озоном» позже")
+            else:
+                res[it["offer_id"]] = ("failed", err or s or "ошибка")
+    return res
+
+
+def _patch_catalog(pid, attr_id, values_by_pid):
+    with ST._LOCK:
+        cat = catalog(pid)
+        for p in cat["products"]:
+            if p["id"] in values_by_pid:
+                p["attrs"][str(attr_id)] = values_by_pid[p["id"]]
+        ST.save(pid, "catalog.json", cat)
+
+
+def apply_changes(pid, key, attr, changes, progress, kind="apply", rollback_of=None):
+    """changes: [{pid, values: [{dictionary_value_id, value}]}]. Пишет запись журнала."""
+    profile = ST.get_profile(pid)
+    cat = catalog(pid)
+    by = {p["id"]: p for p in cat["products"]}
+    never = _never_set(profile)
+    entry = {"id": ST.new_entry_id(), "time": time.strftime("%Y-%m-%d %H:%M:%S"), "kind": kind,
+             "rollback_of": rollback_of, "key": key, "category": (cat.get("names") or {}).get(key, {}).get("type") or key,
+             "attr_id": attr["id"], "attr_name": attr["name"], "items": [], "demo": bool(profile.get("demo"))}
+    send = []
+    for ch in changes:
+        p = by.get(int(ch["pid"]))
+        if not p:
+            continue
+        old = p["attrs"].get(str(attr["id"])) or []
+        it = {"pid": p["id"], "offer_id": p["offer_id"], "sku": p.get("sku") or "", "name": p["name"],
+              "old": old, "new": ch["values"], "status": "wait", "error": ""}
+        if is_never(p, never) and kind != "rollback":
+            it.update(status="skipped", error="товар в списке «Не трогать»")
+        elif not ch["values"]:
+            it.update(status="skipped", error="пустое значение Озон не примет — пропущено")
+        else:
+            send.append(it)
+        entry["items"].append(it)
+    ST.save_entry(pid, entry)
+    if not send:
+        raise OzonError("Нечего менять")
+    progress(f"Меняю «{attr['name']}» у {len(send)} товаров…")
+    try:
+        res = _send(make_client(profile), attr["id"], [{"offer_id": it["offer_id"], "values": it["new"]} for it in send], progress)
+    except OzonError as e:
+        for it in send:
+            it.update(status="failed", error=str(e))
+        ST.save_entry(pid, entry)
+        raise
+    done = {}
+    for it in send:
+        st, err = res.get(it["offer_id"], ("failed", "нет в ответе Озона"))
+        it.update(status=st, error=err)
+        if st == "ok":
+            done[it["pid"]] = it["new"]
+    _patch_catalog(pid, attr["id"], done)
+    ST.save_entry(pid, entry)
+    ok = sum(1 for it in send if it["status"] == "ok")
+    progress(f"Готово: изменено {ok} из {len(send)}")
+    return {"entry": entry["id"], "ok": ok, "total": len(send)}
+
+
+def rollback(pid, eid, progress):
+    e = ST.load_entry(pid, eid)
+    if not e:
+        raise OzonError("Нет такой записи журнала")
+    changes = [{"pid": it["pid"], "values": it["old"]} for it in e["items"] if it["status"] in ("ok", "pending")]
+    attr = {"id": e["attr_id"], "name": e["attr_name"]}
+    r = apply_changes(pid, e["key"], attr, changes, progress, kind="rollback", rollback_of=eid)
+    e["rolled_back"] = r["entry"]
+    ST.save_entry(pid, e)
+    return r
+
+
+def verify(pid, eid, progress):
+    """Сверить запись журнала с Озоном: прочитать текущие значения товаров."""
+    e = ST.load_entry(pid, eid)
+    if not e:
+        raise OzonError("Нет такой записи журнала")
+    c = make_client(ST.get_profile(pid))
+    ids = [it["pid"] for it in e["items"]]
+    now = {}
+    for i in range(0, len(ids), 1000):
+        for p in read_attributes(c, {"product_id": [str(x) for x in ids[i:i + 1000]], "visibility": "ALL"}):
+            now[p["id"]] = p["attrs"].get(str(e["attr_id"])) or []
+    same = 0
+    for it in e["items"]:
+        if it["pid"] not in now or it["status"] == "skipped":
+            continue
+        cur = _cur_text(now[it["pid"]])
+        it["now"] = cur
+        if VO.value_key(cur) == VO.value_key(_cur_text(it["new"])):
+            same += 1
+            if it["status"] in ("pending", "failed"):
+                it.update(status="ok", error="")
+        elif it["status"] == "ok":
+            it["error"] = f"сейчас в Озоне: {cur or 'пусто'}"
+    e["verified"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    ST.save_entry(pid, e)
+    _patch_catalog(pid, e["attr_id"], now)
+    progress(f"Совпадает с Озоном: {same} из {len(e['items'])}")
+    return {"same": same, "total": len(e["items"])}

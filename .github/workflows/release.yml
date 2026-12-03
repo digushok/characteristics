@@ -1,0 +1,73 @@
+name: Сборка .exe
+
+# В main: выпуск создаётся сам, когда меняется номер версии в version.py (метка vX.Y.Z).
+# В ветках claude/**: только сборка — архив лежит в артефактах запуска (Actions → запуск → Artifacts).
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["*.py", "static/**", "version.py", "requirements-build.txt", ".github/workflows/release.yml"]
+  workflow_dispatch:      # ручной запуск: Actions → «Сборка .exe» → Run workflow
+
+permissions:
+  contents: write
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Зависимости
+        run: python -m pip install -r requirements-build.txt
+
+      - name: Тесты
+        run: python -m unittest discover -s tests -v
+
+      - name: Версия
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = python -c "from version import VERSION; print(VERSION)"
+          "VERSION=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          gh release view "v$v" --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0 -or "${{ github.ref }}" -ne "refs/heads/main") {
+            "RELEASE=0" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          } else {
+            "RELEASE=1" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          }
+          exit 0
+
+      - name: Сборка
+        run: pyinstaller --noconfirm --onefile --noconsole --name OzonCharacteristics --icon icon.ico --add-data "static;static" --hidden-import mock_ozon app.py
+
+      - name: Архив
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "release/Характеристики Ozon" | Out-Null
+          Copy-Item dist/OzonCharacteristics.exe "release/Характеристики Ozon/Характеристики Ozon.exe"
+          Copy-Item docs/Инструкция.txt "release/Характеристики Ozon/"
+          Compress-Archive -Path "release/Характеристики Ozon" -DestinationPath "release/Harakteristiki-Ozon-windows-v$env:VERSION.zip" -Force
+          python tools/release_notes.py --out release/notes.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Harakteristiki-Ozon-windows-v${{ env.VERSION }}
+          path: release/*.zip
+
+      - name: Выпуск
+        if: env.RELEASE == '1'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          name: Характеристики Ozon ${{ env.VERSION }}
+          body_path: release/notes.md
+          files: release/*.zip
