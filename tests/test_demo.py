@@ -56,6 +56,22 @@ class Demo(unittest.TestCase):
         self.assertTrue(r["never"])
         self.assertNotIn(str(r["pid"]), [k for k, x in v2["plan"].items() if x is not None])
 
+    def test_hidden_batch(self):
+        p = ST.new_profile("Демо3", demo=True)
+        E.load_catalog(p["id"])
+        v = E.category_view(p["id"], KEY, ATTR)
+        bid = v["batches"][0]["id"]
+        ST.update_profile(p["id"], lambda q: q["cats"].setdefault(KEY, {}).__setitem__("hidden", [bid]))
+        v2 = E.category_view(p["id"], KEY, ATTR)
+        self.assertTrue(v2["batches"][0]["hidden"])
+        rows = [r for r in v2["rows"] if r["batch"] == bid]
+        self.assertTrue(rows and all(r["hidden"] and not r["managed"] for r in rows))
+        planned = {k for k, x in v2["plan"].items() if x is not None}
+        self.assertFalse(planned & {str(r["pid"]) for r in rows})
+        # значения скрытой партии считаются занятыми: план их не выдаёт другим
+        taken = {r["cur"]["k"] for r in rows if r["cur"]["k"]}
+        self.assertFalse({v2["options"][x]["k"] for x in v2["plan"].values() if x is not None} & taken)
+
 
 if __name__ == "__main__":
     unittest.main()
