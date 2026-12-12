@@ -64,7 +64,7 @@
         <button class="btn soft sm" data-bulk="u:КБ">→ КБ</button>
         <button class="btn soft sm" data-bulk="near">Ближайшее свободное</button>
         <button class="btn ghost sm" data-bulk="keep">Оставить как есть</button>
-        <button class="btn ghost sm" data-bulk="move">В партию…</button>
+        <button class="btn ghost sm" data-bulk="move" id="moveBulk">В партию…</button>
         <button class="btn ghost sm" data-bulk="never">Не трогать</button>
         <button class="btn ghost sm" data-bulk="unnever">Можно менять</button>
         <span class="link small" id="selNone">снять выбор</span>
@@ -97,6 +97,15 @@
       </div>
 
       <div class="card">
+        <div class="card-h"><div><h2>Партии — из «Статистики Ozon»</h2><p class="sub">Партия = группа SKU «Статистики Ozon» (там же её правят: вкладка «Группы SKU»). Программа базу только читает. Карточки, которых в базе ещё нет, — «Без партии» и не меняются до следующего сбора</p></div></div>
+        <div class="form2">
+          <label class="fld">Файл базы ozon.db<input id="sDb" placeholder="пусто — /ozon_data/ozon.db (сервер)"><span class="muted small">Windows: например C:\Статистика Ozon\data\ozon.db. Сервер: папка «Статистики» уже подключена в compose</span></label>
+          <label class="fld">Магазин в «Статистике»<select id="sStatShop"><option value="">по Client-Id</option></select></label>
+        </div>
+        <div class="row"><button class="btn primary" id="dbSave">Сохранить</button><button class="btn soft" id="dbCheck">Проверить базу</button><span id="dbMsg" class="muted"></span></div>
+      </div>
+
+      <div class="card">
         <div class="card-h"><div><h2>Подбор значений</h2><p class="sub">Как программа выбирает значения, когда точный объём уже занят другой карточкой</p></div></div>
         <div class="form2">
           <div class="fld">Единицы для «той же цифры» — по приоритету<div id="unitList" class="units"></div>
@@ -106,8 +115,8 @@
             <span class="muted small">Включено: 32 ГБ → 32 МБ → 32 ТБ → 31 ГБ. Выключено: 32 ГБ → 31 ГБ → 33 ГБ…</span>
             <div class="row tight">Соседние числа — не дальше <input type="number" id="sErr" class="w70" min="0" max="100"> % от объёма</div>
           </div>
-          <div class="fld">Партия: карточки созданы в пределах<div class="row tight"><input type="number" id="sHours" class="w70" min="1"><span>часов</span></div></div>
-          <div class="fld">Объёмов в одной партии — не больше<div class="row tight"><input type="number" id="sMax" class="w70" min="1"></div></div>
+          <div class="fld">Демо-магазин: партия — карточки созданы в пределах<div class="row tight"><input type="number" id="sHours" class="w70" min="1"><span>часов</span></div></div>
+          <div class="fld">Демо-магазин: объёмов в партии — не больше<div class="row tight"><input type="number" id="sMax" class="w70" min="1"></div></div>
         </div>
         <div class="fld" style="margin-top:16px">Не трогать никогда — SKU, артикулы или ID товаров через пробел, запятую или с новой строки
           <textarea id="sNever" rows="3" placeholder="например: 1300000123 1300000456 MSD-KIN-32G"></textarea></div>

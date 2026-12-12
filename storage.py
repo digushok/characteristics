@@ -56,6 +56,8 @@ def _norm(p):
     p.setdefault("client_id", "")
     p.setdefault("api_key", "")
     p.setdefault("demo", False)
+    p.setdefault("ozon_data_db", "")   # путь к ozon.db «Статистики Ozon»; пусто — OZON_DATA_DB или /ozon_data/ozon.db
+    p.setdefault("ozon_data_shop", "") # магазин в той базе; пусто — по Client-Id
     p["settings"] = VO.settings_of(p.get("settings"))
     p.setdefault("never", [])          # SKU / артикулы / ID товаров, которые программа никогда не меняет
     p.setdefault("cats", {})           # по категории: выбранная характеристика и ручные партии

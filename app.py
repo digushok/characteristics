@@ -20,6 +20,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import engine as E
+import statdb as SD
 import storage as ST
 import tls
 import version as V
@@ -61,7 +62,7 @@ def api_state(_):
 
 def api_profile_save(b):
     def fn(p):
-        for k in ("name", "client_id"):
+        for k in ("name", "client_id", "ozon_data_db", "ozon_data_shop"):
             if k in b:
                 p[k] = str(b[k]).strip()
         if b.get("api_key"):
@@ -190,9 +191,29 @@ def api_category_view(b):
     return E.category_view(pid, key, aid, refresh_dict=bool(b.get("refresh")))
 
 
+def api_stat_shops(b):
+    """Магазины базы «Статистики Ozon» и какой выбран для этого магазина (путь — из запроса или из настроек)."""
+    p = dict(ST.get_profile())
+    if "path" in b:
+        p["ozon_data_db"] = str(b.get("path") or "").strip()
+    path = SD.db_path(p)
+    try:
+        shop, shops = SD.pick_shop(path, p)
+    except SD.StatError as e:
+        try:
+            shops = SD.shops_of(path)
+        except SD.StatError:
+            shops = []
+        return {"path": path, "shops": shops, "shop": "", "error": str(e)}
+    return {"path": path, "shops": shops, "shop": shop, "error": ""}
+
+
 def api_batch_move(b):
-    """Перенести товары в другую партию: target = id партии, "new" — новая партия, "" — как определит программа."""
+    """Перенести товары в другую партию (только демо-магазин: у настоящего партии — из «Статистики Ozon»)."""
     pid = _pid()
+    p = ST.get_profile()
+    if not (p.get("demo") and not p.get("ozon_data_db")):
+        raise OzonError("Партии берутся из «Статистики Ozon» — поправьте группу SKU там (вкладка «Группы SKU»)")
     key, target = str(b.get("key") or ""), str(b.get("target") or "")
     pids = [int(x) for x in b.get("pids") or []]
     if target == "new":
@@ -359,6 +380,7 @@ ROUTES = {
     "/api/category/attrs": api_category_attrs,
     "/api/category/view": api_category_view,
     "/api/batch/move": api_batch_move,
+    "/api/stat/shops": api_stat_shops,
     "/api/apply": api_apply,
     "/api/journal": api_journal,
     "/api/journal/get": api_journal_get,

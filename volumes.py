@@ -193,6 +193,28 @@ def make_batches(rows, s, overrides=None):
     return of, groups
 
 
+NO_BATCH = "none"
+
+
+def stat_batches(rows, keys):
+    """Партии по группам SKU «Статистики Ozon». keys: {pid: ключ группы или None — в базе товара нет}.
+    Товары без группы — в отдельной «партии» NO_BATCH (в конце списка, их программа не меняет)."""
+    by = {}
+    for r in rows:
+        k = keys.get(r["pid"])
+        gid = ("s:" + k) if k else NO_BATCH
+        by.setdefault(gid, {"id": gid, "key": k, "members": []})["members"].append(r)
+    of = {}
+    for g in by.values():
+        cr = [m["created"] for m in g["members"]]
+        g["newest"], g["start"] = max(cr), min(cr)
+        g["vols"] = {m["vkey"] for m in g["members"] if m["vkey"]}
+        for m in g["members"]:
+            of[m["pid"]] = g["id"]
+    groups = sorted(by.values(), key=lambda g: (g["id"] == NO_BATCH, -g["newest"], g["id"]))
+    return of, groups
+
+
 # ------------------------------------------------------------------ подбор
 def auto_plan(order, cands, reserved):
     """Раздаёт значения без повторов — «сдвиг по партиям».

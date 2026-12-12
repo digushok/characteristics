@@ -162,7 +162,11 @@ function renderView() {
   const v = VIEW, use = usage();
   const q = $("#search").value.trim().toLowerCase(), only = $("#onlyCh").checked;
   const nb = v.batches.length;
-  $("#viewSub").textContent = `«${v.attr.name}» · ${v.attr.dictionary_id ? `значений в справочнике: ${fmt(v.dict_size)}` : "свободный ввод"} · партий: ${nb}`;
+  const nreal = v.batches.filter((b) => !b.none).length;
+  const st = v.stat;
+  $("#viewSub").innerHTML = esc(`«${v.attr.name}» · ${v.attr.dictionary_id ? `значений в справочнике: ${fmt(v.dict_size)}` : "свободный ввод"} · партий: ${nreal}`)
+    + (st ? (st.error ? ` · <span class="err-text">партии не загружены: ${esc(st.error)}</span>` : ` · партии из «Статистики Ozon» (${esc(st.shop_name)})`) : " · партии по дате создания (демо)");
+  $("#moveBulk").classList.toggle("hidden", !!st);
   let html = `<thead><tr><th class="ck"><input type="checkbox" id="ckAll"></th><th>Товар</th><th style="width:90px">Объём</th><th style="width:110px">Сейчас</th><th style="width:240px">Станет</th><th style="width:220px">Статус</th></tr></thead>`;
   const byBatch = new Map(v.batches.map((b) => [b.id, []]));
   for (const r of v.rows) { if (!byBatch.has(r.batch)) byBatch.set(r.batch, []); byBatch.get(r.batch).push(r); }
@@ -176,7 +180,7 @@ function renderView() {
     if (!rows.length) return;
     shown += rows.length;
     const allSel = rows.every((r) => SEL.has(r.pid));
-    html += `<tbody><tr class="bh"><td class="ck"><input type="checkbox" data-bsel="${esc(b.id)}" ${allSel ? "checked" : ""}></td><td colspan="5">Партия ${b.n}<span class="muted">${b.from === b.date ? b.date : b.from + " – " + b.date} · ${b.count} шт</span>${bi === 0 ? '<span class="tag">самая свежая</span>' : ""}${b.manual ? '<span class="chip plain">своя</span>' : ""}<span class="vols">${esc(b.vols.join(" · "))}</span></td></tr>`;
+    html += `<tbody><tr class="bh"><td class="ck"><input type="checkbox" data-bsel="${esc(b.id)}" ${allSel ? "checked" : ""}></td><td colspan="5">${b.none ? `Без партии<span class="muted">нет в «Статистике Ozon» — не меняются, пока она их не соберёт · ${b.count} шт</span>` : `Партия ${b.n}${b.name ? ` · ${esc(b.name)}` : ""}<span class="muted">${b.from === b.date ? b.date : b.from + " – " + b.date} · ${b.count} шт</span>${bi === 0 && !b.none ? '<span class="tag">самая свежая</span>' : ""}${b.manual ? '<span class="chip plain">своя</span>' : ""}<span class="vols">${esc(b.vols.join(" · "))}</span>`}</td></tr>`;
     for (const r of rows) html += rowHtml(r, use);
     html += `</tbody>`;
   });
@@ -189,6 +193,7 @@ function rowHtml(r, use) {
   const dup = who.length > 0;
   let st;
   if (r.never) st = '<span class="chip">не трогать</span>';
+  else if (r.nobatch) st = '<span class="chip plain">нет в «Статистике»</span>';
   else if (!r.actual) st = '<span class="chip warn">нет объёма в названии</span>';
   else if (!r.cands.length) st = '<span class="chip warn">нет подходящих значений</span>';
   else if (dup) st = `<span class="chip err">повтор</span><div class="dup-who" title="${esc(who.map((x) => x.name).join("\n"))}">${esc(who[0].name)}${who.length > 1 ? ` и ещё ${who.length - 1}` : ""}</div>`;
@@ -318,7 +323,7 @@ $("#applyBtn").onclick = async () => {
   const batchN = new Map(VIEW.batches.map((b) => [b.id, b.n]));
   let rowsHtml = "", lastB = null;
   for (const r of ch) {
-    if (r.batch !== lastB) { rowsHtml += `<tr class="bh"><td colspan="4">Партия ${batchN.get(r.batch) || ""}</td></tr>`; lastB = r.batch; }
+    if (r.batch !== lastB) { rowsHtml += `<tr class="bh"><td colspan="4">${batchN.get(r.batch) ? "Партия " + batchN.get(r.batch) : "Без партии"}</td></tr>`; lastB = r.batch; }
     const f = finalOf(r);
     rowsHtml += `<tr><td class="pname" title="${esc(r.name)}">${esc(r.name)}</td><td class="old">${esc(r.cur.t || "—")}</td><td class="arrow">→</td><td class="new">${esc(f.t)}</td></tr>`;
   }
@@ -409,6 +414,8 @@ function renderSettings() {
   $("#sName").value = p.name || ""; $("#sClient").value = p.client_id || "";
   $("#sKey").value = ""; $("#sKey").placeholder = p.api_key_set ? "ключ сохранён — введите новый, чтобы заменить" : "";
   $("#sDemo").checked = !!p.demo;
+  $("#sDb").value = p.ozon_data_db || "";
+  statShops(p.ozon_data_shop || "");
   UNITS = s.units.map((u) => ({ u, on: !s.units_off.includes(u) }));
   renderUnits();
   $("#sSame").checked = !!s.same_number_first; $("#sErr").value = s.max_error;
@@ -443,6 +450,22 @@ $("#sSave").onclick = async () => {
     await api("/api/profile/save", { name: $("#sName").value, client_id: $("#sClient").value, api_key: $("#sKey").value, demo: $("#sDemo").checked });
     $("#sMsg").textContent = "Сохранено"; setTimeout(() => ($("#sMsg").textContent = ""), 2500);
     await loadState(); renderSettings();
+  } catch (e) { toast(e.message, true); }
+};
+async function statShops(sel, path) {
+  const box = $("#sStatShop");
+  try {
+    const r = await api("/api/stat/shops", path === undefined ? {} : { path });
+    box.innerHTML = `<option value="">по Client-Id${r.shop && !sel ? ": " + esc((r.shops.find((x) => x.code === r.shop) || {}).name || r.shop) : ""}</option>`
+      + r.shops.map((x) => `<option value="${esc(x.code)}" ${x.code === sel ? "selected" : ""}>${esc(x.name)}${x.client_id ? " · " + esc(x.client_id) : ""}</option>`).join("");
+    $("#dbMsg").innerHTML = r.error ? `<span class="err-text">${esc(r.error)}</span>` : `<span class="good">База читается:</span> ${esc(r.path)}`;
+  } catch (e) { $("#dbMsg").innerHTML = `<span class="err-text">${esc(e.message)}</span>`; }
+}
+$("#dbCheck").onclick = () => statShops($("#sStatShop").value, $("#sDb").value);
+$("#dbSave").onclick = async () => {
+  try {
+    await api("/api/profile/save", { ozon_data_db: $("#sDb").value, ozon_data_shop: $("#sStatShop").value });
+    await loadState(); renderSettings(); if (VIEW) loadView();
   } catch (e) { toast(e.message, true); }
 };
 $("#sCheck").onclick = async () => {
