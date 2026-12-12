@@ -6,6 +6,7 @@ import traceback
 import uuid
 from datetime import datetime
 
+import statdb as SD
 import storage as ST
 import volumes as VO
 from ozon_api import OzonClient, OzonError
@@ -307,12 +308,23 @@ def category_view(pid, key, attr_id, refresh_dict=False):
         rows.append((row, actual))
         brow.append({"pid": p["id"], "created": row["created"], "vkey": row["actual"]["k"] if actual else None})
 
-    of, groups = VO.make_batches(brow, s, overrides)
+    # партии: у настоящего магазина — только группы SKU «Статистики Ozon», у демо — по дате создания
+    stat = None
+    if profile.get("demo") and not profile.get("ozon_data_db"):
+        of, groups = VO.make_batches(brow, s, overrides)
+    else:
+        sg, stat = SD.load(profile)
+        names = (sg or {}).get("names", {})
+        of, groups = VO.stat_batches(brow, {p["id"]: SD.key_of(sg, p) for p in prods})
+        for g in groups:
+            g["name"] = names.get(g.get("key"), g.get("key") or "")
+    real = [g for g in groups if g["id"] != VO.NO_BATCH]
     batches = []
     for n, g in enumerate(groups):
         vols = sorted({m["vkey"] for m in g["members"] if m["vkey"]},
                       key=lambda k: VO.size(VO.Vol(float(k.split("|")[0].replace(",", ".")), k.split("|")[1])))
-        batches.append({"id": g["id"], "n": len(groups) - n, "date": time.strftime("%d.%m.%Y", time.localtime(g["newest"])) if g["newest"] else "",
+        batches.append({"id": g["id"], "n": len(real) - n if g["id"] != VO.NO_BATCH else 0,
+                        "none": g["id"] == VO.NO_BATCH, "name": g.get("name") or "", "date": time.strftime("%d.%m.%Y", time.localtime(g["newest"])) if g["newest"] else "",
                         "from": time.strftime("%d.%m.%Y", time.localtime(g["start"])) if g["start"] else "",
                         "count": len(g["members"]), "manual": g["id"].startswith("m:"),
                         "vols": [k.replace("|", " ") for k in vols]})
@@ -321,7 +333,8 @@ def category_view(pid, key, attr_id, refresh_dict=False):
     out_rows, reserved, order, cands_k = [], set(), [], {}
     for row, actual in rows:
         row["batch"] = of.get(row["pid"])
-        cl = VO.candidates(actual, options, s) if actual else []
+        row["nobatch"] = row["batch"] == VO.NO_BATCH       # нет в «Статистике Ozon» — не меняем
+        cl = VO.candidates(actual, options, s) if actual and not row["nobatch"] else []
         row["cands"] = [[i, r[0], round(r[1] * 100, 1)] for i, r in cl]
         managed = actual and not row["never"] and cl
         if managed:
@@ -340,7 +353,7 @@ def category_view(pid, key, attr_id, refresh_dict=False):
         "options": [{"k": o["k"], "t": o["t"], "id": o["id"]} for o in options],
         "rows": out_rows, "batches": batches, "plan": {str(k): v for k, v in plan.items()},
         "dict_size": len(options) if attr["dictionary_id"] else None,
-        "loaded_at": cat.get("loaded_at"),
+        "loaded_at": cat.get("loaded_at"), "stat": stat,
     }
 
 
