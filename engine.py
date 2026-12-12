@@ -342,11 +342,15 @@ def category_view(pid, key, attr_id, refresh_dict=False):
         row["missing"] = []
         if cl:
             have = {options[i]["k"] for i, _ in cl}
-            for u in VO.UNITS:
-                v = VO.Vol(actual.n, u)
-                if u == actual.u or VO.key_of(v) in have:
+            fs = VO.forms(actual)
+            seen = set()
+            low = min(fs, key=lambda f: f.n)        # 2048 ГБ / 2 ТБ → показываем про «2» (2 ГБ, 2 МБ…)
+            for v in (VO.Vol(low.n, u) for u in VO.UNITS):
+                k = VO.key_of(v)
+                if k in have or k in seen or any(v == f for f in fs):
                     continue
-                why = ("единица выключена в «Настройках»" if u in s["units_off"] else
+                seen.add(k)
+                why = ("единица выключена в «Настройках»" if v.u in s["units_off"] else
                        "нет в справочнике Озона" if VO.key_of(v) not in okeys else "не подходит")
                 row["missing"].append({"t": VO.text_of(v), "why": why})
         managed = actual and not row["never"] and cl

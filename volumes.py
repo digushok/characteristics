@@ -86,16 +86,38 @@ def settings_of(s):
     return out
 
 
+def forms(actual):
+    """Равнозначные записи объёма (1 ТБ = 1024 ГБ), только при точном соответствии, без округления.
+
+    2048 ГБ → [2048 ГБ, 2 ТБ]; 2 ТБ → [2 ТБ, 2048 ГБ]; 960 ГБ → [960 ГБ] (0,9375 ТБ — не целое, не пересчитываем).
+    Первая запись — исходная (как в названии)."""
+    out = [actual]
+    if actual.u == "ТБ":
+        n = actual.n * 1024
+        if abs(n - round(n)) < 1e-9:
+            out.append(Vol(float(round(n)), "ГБ"))
+    elif actual.u == "ГБ" and actual.n == int(actual.n) and int(actual.n) % 1024 == 0:
+        out.append(Vol(actual.n / 1024, "ТБ"))
+    return out
+
+
 def rank(actual, cand, s):
-    """Насколько значение cand подходит товару с объёмом actual. Меньше — лучше; None — не подходит."""
-    if cand.n == actual.n and cand.u == actual.u:
-        return (0, 0.0, 0, 0, cand.n)
-    if cand.u != actual.u and cand.u in s["units_off"]:
-        return None
+    """Насколько значение cand подходит товару с объёмом actual. Меньше — лучше; None — не подходит.
+
+    Точный объём — любая равнозначная запись (2048 ГБ и 2 ТБ). «То же число в другой единице» — число любой
+    из записей: для 2048 ГБ подходят и 2 ГБ, 2 МБ (от 2 ТБ), и 2048 МБ, 2048 ТБ (от 2048 ГБ)."""
+    fs = forms(actual)
+    own = {f.u for f in fs}                       # единицы самого объёма — не выключаются настройками
+    for i, f in enumerate(fs):
+        if cand.n == f.n and cand.u == f.u:
+            return (0, 0.0, i, 0, cand.n)
+    off = cand.u in s["units_off"]
     urank = 0 if cand.u == actual.u else 1 + s["units"].index(cand.u)
     frac = 0 if cand.n == int(cand.n) else 1
-    if cand.n == actual.n:
-        return (1 if s["same_number_first"] else 3, 0.0, urank, frac, cand.n)
+    if any(cand.n == f.n for f in fs):            # то же число в другой единице: выключенная единица не берётся
+        return None if off else (1 if s["same_number_first"] else 3, 0.0, urank, frac, cand.n)
+    if off and cand.u not in own:                 # соседние числа: в единицах самого объёма — всегда можно
+        return None
     err = abs(size(cand) - size(actual)) / size(actual)
     if err * 100 > s["max_error"] + 1e-9:
         return None
@@ -104,10 +126,12 @@ def rank(actual, cand, s):
 
 def generate(actual, s, per_unit=40):
     """Значения для характеристики без справочника (свободный текст)."""
-    out = [Vol(actual.n, u) for u in UNITS if u == actual.u or u not in s["units_off"]]
+    fs = forms(actual)
+    own = {f.u for f in fs}
+    out = [Vol(f.n, u) for f in fs for u in UNITS if u in own or u not in s["units_off"]]
     e = s["max_error"] / 100
     for u in UNITS:
-        if u != actual.u and u in s["units_off"]:
+        if u not in own and u in s["units_off"]:
             continue
         lo = size(actual) * (1 - e) / 1024 ** POW[u]
         hi = size(actual) * (1 + e) / 1024 ** POW[u]
