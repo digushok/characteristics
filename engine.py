@@ -322,7 +322,7 @@ def category_view(pid, key, attr_id, refresh_dict=False):
     batches = []
     for n, g in enumerate(groups):
         vols = sorted({m["vkey"] for m in g["members"] if m["vkey"]},
-                      key=lambda k: VO.size(VO.Vol(float(k.split("|")[0].replace(",", ".")), k.split("|")[1])))
+                      key=lambda k: -VO.size(VO.Vol(float(k.split("|")[0].replace(",", ".")), k.split("|")[1])))
         batches.append({"id": g["id"], "n": len(real) - n if g["id"] != VO.NO_BATCH else 0,
                         "none": g["id"] == VO.NO_BATCH, "name": g.get("name") or "", "date": time.strftime("%d.%m.%Y", time.localtime(g["newest"])) if g["newest"] else "",
                         "from": time.strftime("%d.%m.%Y", time.localtime(g["start"])) if g["start"] else "",
@@ -347,7 +347,8 @@ def category_view(pid, key, attr_id, refresh_dict=False):
     order.sort()
     plan = VO.auto_plan([x[2] for x in order], cands_k, reserved)
 
-    out_rows.sort(key=lambda r: (border.get(r["batch"], 999), VO.size(VO.parse(r["actual"]["t"])) if r["actual"] else 0, r["pid"]))
+    # внутри партии: сверху самый большой объём, внизу самый маленький (без объёма — в самом низу)
+    out_rows.sort(key=lambda r: (border.get(r["batch"], 999), -VO.size(VO.parse(r["actual"]["t"])) if r["actual"] else 1, r["pid"]))
     return {
         "key": key, "attr": attr, "settings": s,
         "options": [{"k": o["k"], "t": o["t"], "id": o["id"]} for o in options],
