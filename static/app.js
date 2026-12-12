@@ -154,8 +154,8 @@ function usage() {               // ключ значения → товары, 
   for (const r of VIEW.rows) { const f = finalOf(r); if (!f.k) continue; if (!m.has(f.k)) m.set(f.k, []); m.get(f.k).push(r); }
   return m;
 }
-const TIER = ["точно", "та же цифра", "", "та же цифра"];
-function candLabel(c) { const o = opt(c[0]); return `${o.t}${c[1] === 2 ? ` · ±${String(c[2]).replace(".", ",")}%` : TIER[c[1]] ? " · " + TIER[c[1]] : ""}`; }
+// вариант в списке «Станет»: только значение и наглядно — свободно или занято (без «та же цифра» и процентов)
+function candLabel(c, taken) { return `${taken ? "🔴" : "🟢"} ${opt(c[0]).t} — ${taken ? "занято" : "свободно"}`; }
 
 /* ---------------- таблица ---------------- */
 function renderView() {
@@ -206,9 +206,9 @@ function rowHtml(r, use) {
     for (const c of r.cands) {
       const o = opt(c[0]);
       const taken = (use.get(o.k) || []).some((x) => x.pid !== r.pid);
-      opts.push(`<option value="${c[0]}" ${cur === c[0] ? "selected" : ""}>${esc(candLabel(c))}${taken ? " · занято" : ""}</option>`);
+      opts.push(`<option value="${c[0]}" class="${taken ? "o-taken" : "o-free"}" ${cur === c[0] ? "selected" : ""}>${esc(candLabel(c, taken))}</option>`);
     }
-    sel = `<select data-pid="${r.pid}" class="${ch ? "chg" : ""} ${dup && ch ? "dup" : ""}">${opts.join("")}</select>`;
+    sel = `<select data-pid="${r.pid}" class="${ch ? "chg" : ""} ${ch ? (dup ? "dup" : "free") : ""}">${opts.join("")}</select>`;
   } else sel = `<span class="muted small">—</span>`;
   return `<tr data-pid="${r.pid}" class="${r.never ? "never" : ""} ${SEL.has(r.pid) ? "sel" : ""}">
     <td class="ck"><input type="checkbox" data-sel="${r.pid}" ${SEL.has(r.pid) ? "checked" : ""}></td>
