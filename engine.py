@@ -338,6 +338,17 @@ def category_view(pid, key, attr_id, refresh_dict=False):
         row["hidden"] = row["batch"] in hidden             # партия скрыта — не меняем
         cl = VO.candidates(actual, options, s) if actual and not row["nobatch"] and not row["hidden"] else []
         row["cands"] = [[i, r[0], round(r[1] * 100, 1)] for i, r in cl]
+        # та же цифра в другой единице, которой нет среди вариантов, — с причиной (видно в списке «Станет»)
+        row["missing"] = []
+        if cl:
+            have = {options[i]["k"] for i, _ in cl}
+            for u in VO.UNITS:
+                v = VO.Vol(actual.n, u)
+                if u == actual.u or VO.key_of(v) in have:
+                    continue
+                why = ("единица выключена в «Настройках»" if u in s["units_off"] else
+                       "нет в справочнике Озона" if VO.key_of(v) not in okeys else "не подходит")
+                row["missing"].append({"t": VO.text_of(v), "why": why})
         managed = actual and not row["never"] and cl
         if managed:
             cands_k[row["pid"]] = [(i, options[i]["k"], r[0]) for i, r in cl]

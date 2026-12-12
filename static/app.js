@@ -216,6 +216,7 @@ function rowHtml(r, use) {
       const now = !!r.cur.k && o.k === r.cur.k;
       opts.push(`<option value="${c[0]}" class="${now ? "o-cur" : taken ? "o-taken" : "o-free"}" ${now ? "disabled" : ""} ${cur === c[0] ? "selected" : ""}>${esc(candLabel(c, taken, now))}</option>`);
     }
+    for (const m of r.missing || []) opts.push(`<option disabled class="o-cur">${esc(m.t)} — ${esc(m.why)}</option>`);
     sel = `<select data-pid="${r.pid}" class="${ch ? "chg" : ""} ${ch ? (dup ? "dup" : "free") : ""}">${opts.join("")}</select>`;
   } else sel = `<span class="muted small">—</span>`;
   return `<tr data-pid="${r.pid}" class="${r.never ? "never" : ""} ${SEL.has(r.pid) ? "sel" : ""}">
