@@ -22,6 +22,11 @@ class Demo(unittest.TestCase):
         self.assertEqual(E.guess_attribute(attrs), ATTR)
         v = E.category_view(p["id"], KEY, ATTR)
         self.assertEqual(len(v["batches"]), 7)
+        # внутри партии: сверху самый большой объём, внизу самый маленький
+        import volumes as VO
+        for b in v["batches"]:
+            sz = [VO.size(VO.parse(r["actual"]["t"])) for r in v["rows"] if r["batch"] == b["id"] and r["actual"]]
+            self.assertEqual(sz, sorted(sz, reverse=True))
         o = v["options"]
         ch = []
         for r in v["rows"]:
