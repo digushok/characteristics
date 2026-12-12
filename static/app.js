@@ -155,7 +155,11 @@ function usage() {               // ключ значения → товары, 
   return m;
 }
 // вариант в списке «Станет»: только значение и наглядно — свободно или занято (без «та же цифра» и процентов)
-function candLabel(c, taken) { return `${taken ? "🔴" : "🟢"} ${opt(c[0]).t} — ${taken ? "занято" : "свободно"}`; }
+// текущее значение товара — отдельной меткой «сейчас» (синим), чтобы его было видно среди вариантов
+function candLabel(c, taken, now) {
+  if (now) return `📍 ${opt(c[0]).t} — сейчас${taken ? ", занято" : ""}`;
+  return `${taken ? "🔴" : "🟢"} ${opt(c[0]).t} — ${taken ? "занято" : "свободно"}`;
+}
 
 /* ---------------- таблица ---------------- */
 function renderView() {
@@ -202,11 +206,12 @@ function rowHtml(r, use) {
   let sel = "";
   if (!r.never && r.cands.length) {
     const cur = CH[r.pid];
-    const opts = [`<option value="">как сейчас${r.cur.t ? ": " + esc(r.cur.t) : ""}</option>`];
+    const opts = [`<option value="">не менять${r.cur.t ? " (сейчас " + esc(r.cur.t) + ")" : ""}</option>`];
     for (const c of r.cands) {
       const o = opt(c[0]);
       const taken = (use.get(o.k) || []).some((x) => x.pid !== r.pid);
-      opts.push(`<option value="${c[0]}" class="${taken ? "o-taken" : "o-free"}" ${cur === c[0] ? "selected" : ""}>${esc(candLabel(c, taken))}</option>`);
+      const now = !!r.cur.k && o.k === r.cur.k;
+      opts.push(`<option value="${c[0]}" class="${now ? (taken ? "o-cur o-taken" : "o-cur") : taken ? "o-taken" : "o-free"}" ${cur === c[0] ? "selected" : ""}>${esc(candLabel(c, taken, now))}</option>`);
     }
     sel = `<select data-pid="${r.pid}" class="${ch ? "chg" : ""} ${ch ? (dup ? "dup" : "free") : ""}">${opts.join("")}</select>`;
   } else sel = `<span class="muted small">—</span>`;
