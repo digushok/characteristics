@@ -230,6 +230,23 @@ def api_batch_move(b):
     return {"ok": True}
 
 
+def api_batch_hide(b):
+    """Скрыть партию со страницы категории (или вернуть). Её товары не меняются, а значения считаются занятыми."""
+    pid = _pid()
+    key, bid = str(b.get("key") or ""), str(b.get("batch") or "")
+    if not bid:
+        raise OzonError("Не указана партия")
+
+    def fn(p):
+        c = p["cats"].setdefault(key, {})
+        cur = [x for x in c.get("hidden") or [] if x != bid]
+        if b.get("on", True):
+            cur.append(bid)
+        c["hidden"] = cur
+    p = ST.update_profile(pid, fn)
+    return {"hidden": p["cats"][key]["hidden"]}
+
+
 def _attr(pid, key, aid):
     a = next((a for a in E.attributes(pid, key) if a["id"] == int(aid)), None)
     if not a:
@@ -380,6 +397,7 @@ ROUTES = {
     "/api/category/attrs": api_category_attrs,
     "/api/category/view": api_category_view,
     "/api/batch/move": api_batch_move,
+    "/api/batch/hide": api_batch_hide,
     "/api/stat/shops": api_stat_shops,
     "/api/apply": api_apply,
     "/api/journal": api_journal,

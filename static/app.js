@@ -176,6 +176,7 @@ function renderView() {
   for (const r of v.rows) { if (!byBatch.has(r.batch)) byBatch.set(r.batch, []); byBatch.get(r.batch).push(r); }
   let shown = 0;
   v.batches.forEach((b, bi) => {
+    if (b.hidden) return;              // скрытая партия — не показываем (её значения всё равно заняты)
     const rows = byBatch.get(b.id).filter((r) => {
       if (q && !`${r.name} ${r.sku} ${r.offer_id} ${r.pid}`.toLowerCase().includes(q)) return false;
       if (only && !isChange(r) && (use.get(finalOf(r).k) || []).length < 2) return false;
@@ -184,10 +185,12 @@ function renderView() {
     if (!rows.length) return;
     shown += rows.length;
     const allSel = rows.every((r) => SEL.has(r.pid));
-    html += `<tbody><tr class="bh"><td class="ck"><input type="checkbox" data-bsel="${esc(b.id)}" ${allSel ? "checked" : ""}></td><td colspan="5">${b.none ? `Без партии<span class="muted">нет в «Статистике Ozon» — не меняются, пока она их не соберёт · ${b.count} шт</span>` : `Партия ${b.n}${b.name ? ` · ${esc(b.name)}` : ""}<span class="muted">${b.from === b.date ? b.date : b.from + " – " + b.date} · ${b.count} шт</span>${bi === 0 && !b.none ? '<span class="tag">самая свежая</span>' : ""}${b.manual ? '<span class="chip plain">своя</span>' : ""}<span class="vols">${esc(b.vols.join(" · "))}</span>`}</td></tr>`;
+    html += `<tbody><tr class="bh"><td class="ck"><input type="checkbox" data-bsel="${esc(b.id)}" ${allSel ? "checked" : ""}></td><td colspan="5">${b.none ? `Без партии<span class="muted">нет в «Статистике Ozon» — не меняются, пока она их не соберёт · ${b.count} шт</span>` : `Партия ${b.n}${b.name ? ` · ${esc(b.name)}` : ""}<span class="muted">${b.from === b.date ? b.date : b.from + " – " + b.date} · ${b.count} шт</span>${bi === 0 && !b.none ? '<span class="tag">самая свежая</span>' : ""}${b.manual ? '<span class="chip plain">своя</span>' : ""}<span class="vols">${esc(b.vols.join(" · "))}</span>`}<button class="btn ghost sm bhide" data-bhide="${esc(b.id)}" title="Убрать партию с этой страницы: её товары не меняются, а их значения считаются занятыми">Скрыть партию</button></td></tr>`;
     for (const r of rows) html += rowHtml(r, use);
     html += `</tbody>`;
   });
+  const hid = v.batches.filter((b) => b.hidden);
+  if (hid.length) html += `<tbody><tr class="hidrow"><td></td><td colspan="5"><span class="muted">Скрытые партии (не меняются, их значения заняты):</span> ${hid.map((b) => `<span class="hidb">${b.none ? "Без партии" : `Партия ${b.n}${b.name ? ` · ${esc(b.name)}` : ""}`} · ${b.count} шт <button class="btn ghost sm" data-bshow="${esc(b.id)}">Показать</button></span>`).join(" ")}</td></tr></tbody>`;
   if (!shown) html += `<tbody><tr class="empty"><td colspan="6">${q || only ? "Ничего не найдено" : "В категории нет товаров"}</td></tr></tbody>`;
   $("#vt").innerHTML = html;
   renderSummary(use);
@@ -225,7 +228,7 @@ function rowHtml(r, use) {
 }
 function renderSummary(use) {
   use = use || usage();
-  const rows = VIEW.rows;
+  const rows = VIEW.rows.filter((r) => !r.hidden);
   $("#kCh").textContent = rows.filter(isChange).length;
   $("#kDup").textContent = rows.filter((r) => (use.get(finalOf(r).k) || []).length > 1).length;
   $("#kNever").textContent = rows.filter((r) => r.never).length;
@@ -250,6 +253,16 @@ $("#vt").addEventListener("change", (e) => {
     for (const pid of vis) t.checked ? SEL.add(pid) : SEL.delete(pid);
     renderView();
   }
+});
+$("#vt").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-bhide],[data-bshow]"); if (!b) return;
+  const on = !!b.dataset.bhide, batch = b.dataset.bhide || b.dataset.bshow;
+  try {
+    await api("/api/batch/hide", { key: VIEW.key, batch, on });
+    for (const r of VIEW.rows) if (r.batch === batch) { delete CH[r.pid]; SEL.delete(r.pid); }
+    toast(on ? "Партия скрыта. Вернуть — «Показать» внизу таблицы" : "Партия снова на странице");
+    await loadView();
+  } catch (err) { toast(err.message, true); }
 });
 $("#search").addEventListener("input", debounce(renderView, 200));
 $("#onlyCh").onchange = renderView;

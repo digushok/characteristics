@@ -275,6 +275,7 @@ def category_view(pid, key, attr_id, refresh_dict=False):
     never = _never_set(profile)
     cset = profile["cats"].get(key) or {}
     overrides = {int(k): v for k, v in (cset.get("overrides") or {}).items()}
+    hidden = set(cset.get("hidden") or [])      # скрытые партии: не показываются и не меняются, их значения заняты
 
     # варианты значений
     options, okeys = [], {}
@@ -326,7 +327,7 @@ def category_view(pid, key, attr_id, refresh_dict=False):
         batches.append({"id": g["id"], "n": len(real) - n if g["id"] != VO.NO_BATCH else 0,
                         "none": g["id"] == VO.NO_BATCH, "name": g.get("name") or "", "date": time.strftime("%d.%m.%Y", time.localtime(g["newest"])) if g["newest"] else "",
                         "from": time.strftime("%d.%m.%Y", time.localtime(g["start"])) if g["start"] else "",
-                        "count": len(g["members"]), "manual": g["id"].startswith("m:"),
+                        "count": len(g["members"]), "manual": g["id"].startswith("m:"), "hidden": g["id"] in hidden,
                         "vols": [k.replace("|", " ") for k in vols]})
     border = {g["id"]: i for i, g in enumerate(groups)}
 
@@ -334,7 +335,8 @@ def category_view(pid, key, attr_id, refresh_dict=False):
     for row, actual in rows:
         row["batch"] = of.get(row["pid"])
         row["nobatch"] = row["batch"] == VO.NO_BATCH       # нет в «Статистике Ozon» — не меняем
-        cl = VO.candidates(actual, options, s) if actual and not row["nobatch"] else []
+        row["hidden"] = row["batch"] in hidden             # партия скрыта — не меняем
+        cl = VO.candidates(actual, options, s) if actual and not row["nobatch"] and not row["hidden"] else []
         row["cands"] = [[i, r[0], round(r[1] * 100, 1)] for i, r in cl]
         managed = actual and not row["never"] and cl
         if managed:
