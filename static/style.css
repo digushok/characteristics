@@ -417,6 +417,10 @@ body.server #quitBtn, body.server #dOpen { display: none !important; }
 .vt td.nw select { width: 100%; }
 .vt td.nw select.chg { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .vt td.nw select.dup, .vt td.cur.dup { box-shadow: inset 0 0 0 1px var(--err); background: var(--err-soft); color: var(--err); }
+.vt td.nw select.free { box-shadow: inset 0 0 0 1px var(--ok); background: var(--ok-soft); color: var(--ok); }
+.vt td.nw select.dup { box-shadow: inset 0 0 0 2px var(--err); font-weight: 700; }
+.vt td.nw option.o-free { color: var(--ok); font-weight: 600; background: #fff; }
+.vt td.nw option.o-taken { color: var(--err); font-weight: 600; background: #fff; }
 .vt td.st { white-space: nowrap; }
 .vt tr.never td { opacity: .55; }
 .vt tr.sel td { background: #f7f6ff; }
