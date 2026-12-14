@@ -222,10 +222,10 @@ function rowHtml(r, use) {
   return `<tr data-pid="${r.pid}" class="${r.never ? "never" : ""} ${SEL.has(r.pid) ? "sel" : ""}">
     <td class="ck"><input type="checkbox" data-sel="${r.pid}" ${SEL.has(r.pid) ? "checked" : ""}></td>
     <td class="nm"><div class="pname" title="${esc(r.name)}">${esc(r.name)}</div><div class="ids">SKU ${esc(r.sku || "—")} · ${esc(r.offer_id)} · создан ${esc(dt(r.created_at))}</div></td>
-    <td class="vol">${r.actual ? esc(r.actual.t) : '<span class="muted">?</span>'}</td>
-    <td class="cur ${dup && !ch ? "dup" : ""}">${esc(r.cur.t || "—")}</td>
-    <td class="nw">${sel}</td>
-    <td class="st">${st}</td></tr>`;
+    <td class="vol" data-l="Объём">${r.actual ? esc(r.actual.t) : '<span class="muted">?</span>'}</td>
+    <td class="cur ${dup && !ch ? "dup" : ""}" data-l="Сейчас">${esc(r.cur.t || "—")}</td>
+    <td class="nw" data-l="Станет">${sel}</td>
+    <td class="st" data-l="Статус">${st}</td></tr>`;
 }
 function renderSummary(use) {
   use = use || usage();
@@ -350,7 +350,7 @@ $("#applyBtn").onclick = async () => {
     <p>Категория: <b>${esc($("#catSel").selectedOptions[0].textContent.split(" — ")[0])}</b> · характеристика <b>«${esc(VIEW.attr.name)}»</b>${APP.profile.demo ? " · <b>демо-магазин</b>" : ""}</p>
     <p>Изменится товаров: <b>${ch.length}</b>. Названия товаров не меняются. Старые значения сохранятся в журнале — их можно вернуть кнопкой «Откатить».</p>
     ${dups.length ? `<div class="banner err">После применения останутся повторы у ${dups.length} товаров: ${esc([...new Set(dups.map((r) => finalOf(r).t))].join(", "))}</div>` : `<div class="banner">Повторов в категории не будет.</div>`}
-    <div class="pv"><table class="grid">${rowsHtml}</table></div>`;
+    <div class="pv"><table class="grid pvt">${rowsHtml}</table></div>`;
   if (!(await modal(html, `Применить (${ch.length})`, { wide: true }))) return;
   const changes = ch.map((r) => { const f = finalOf(r); return { pid: r.pid, t: f.t, id: f.id || 0 }; });
   await runInModal("Меняю характеристики…", () => api("/api/apply", { key: VIEW.key, attr_id: VIEW.attr.id, changes }));
@@ -408,10 +408,10 @@ async function showEntry(id) {
       ${e.rolled_back ? `<div class="k"><span>Откачено</span><b class="link" id="jRbLink">${esc(e.rolled_back)}</b></div>` : ""}</div>
       ${e.rolled_back ? `<div class="banner warn" style="margin-top:14px">Это изменение уже откатывали. Повторный откат снова вернёт старые значения.</div>` : ""}
     </div>
-    <div class="card"><table class="grid"><thead><tr><th>Товар</th><th>Было</th><th></th><th>Стало</th><th>Статус</th></tr></thead><tbody>
+    <div class="card"><table class="grid jt"><thead><tr><th>Товар</th><th>Было</th><th></th><th>Стало</th><th>Статус</th></tr></thead><tbody>
       ${e.items.map((it) => `<tr><td class="nm"><div class="pname" title="${esc(it.name)}">${esc(it.name)}</div><div class="muted small">SKU ${esc(it.sku || "—")} · ${esc(it.offer_id)}</div></td>
-        <td>${esc(val(it.old))}</td><td class="muted">→</td><td><b>${esc(val(it.new))}</b></td>
-        <td><span class="chip ${(STATUS[it.status] || [""])[0]}">${(STATUS[it.status] || ["", it.status])[1]}</span>${it.error ? `<div class="err-text">${esc(it.error)}</div>` : ""}</td></tr>`).join("")}
+        <td class="jo" data-l="Было">${esc(val(it.old))}</td><td class="muted ja">→</td><td class="jn" data-l="Стало"><b>${esc(val(it.new))}</b></td>
+        <td class="js"><span class="chip ${(STATUS[it.status] || [""])[0]}">${(STATUS[it.status] || ["", it.status])[1]}</span>${it.error ? `<div class="err-text">${esc(it.error)}</div>` : ""}</td></tr>`).join("")}
     </tbody></table></div>`;
   $("#jBack").onclick = loadJournal;
   if ($("#jOrig")) $("#jOrig").onclick = () => showEntry(e.rollback_of);
