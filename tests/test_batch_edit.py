@@ -1,4 +1,4 @@
-"""1.7.0: партия целиком (объём и модель одной задачей) и рейтинг модели = рейтинг её последнего созданного SKU."""
+"""1.7.0: партия целиком (объём и модель одной задачей) и рейтинг модели = среднее рейтингов всех её SKU."""
 import os
 import sqlite3
 import sys
@@ -40,7 +40,7 @@ class BatchEdit(unittest.TestCase):
         A.api_category_view({"key": KEY, "attr_id": MODEL, "peek": True})
         self.assertEqual(ST.get_profile(self.p["id"])["cats"][KEY]["attr_id"], VOL)
 
-    def test_rating_last_sku(self):
+    def test_rating_mean_of_skus(self):
         prods = [x for x in E.catalog(self.p["id"])["products"] if E.cat_key(x) == KEY
                  and E._cur_text(x["attrs"].get(str(MODEL)))]
         model = E._cur_text(prods[0]["attrs"][str(MODEL)])
@@ -49,14 +49,14 @@ class BatchEdit(unittest.TestCase):
         self.assertGreater(len(same), 1)
         old, new = same[0], same[-1]
         path = make_db({})
-        # у старого SKU — пятёрки, у последнего — 4 и 3 (+ неучаствующая 1): рейтинг модели = 3,5 по 2 отзывам
+        # старый SKU: 5, 5 → 5; последний: 4, 3 (+ неучаствующая 1) → 3,5; среднее по SKU = 4,25 (не 4,0 по отзывам)
         add_reviews(path, [(old["sku"], 5, 1), (old["sku"], 5, 1), (new["sku"], 4, 1), (new["sku"], 3, None),
                            (new["sku"], 1, 0)])
         ST.update_profile(self.p["id"], lambda q: q.update(ozon_data_db=path, client_id="111"))
         v = E.category_view(self.p["id"], KEY, MODEL)
         self.assertEqual(v["rating"]["state"], "ok")
         o = next(o for o in v["options"] if o["t"] == model)
-        self.assertEqual((o["r"], o["rn"], o["rs"]), (3.5, 2, str(new["sku"])))
+        self.assertEqual((o["r"], o["rn"], o["rk"], o["rm"]), (4.25, 4, 2, len(same)))
         # объём — без рейтинга
         self.assertIsNone(E.category_view(self.p["id"], KEY, VOL)["rating"])
 
