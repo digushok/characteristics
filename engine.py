@@ -1,5 +1,6 @@
 """Работа с Озоном: товары магазина, характеристики, справочники, применение изменений и откат."""
 import os
+import re
 import threading
 import time
 import traceback
@@ -228,6 +229,45 @@ def guess_attribute(attrs):
     return None
 
 
+def is_text(attr):
+    """Текстовая характеристика без справочника и не объём (например, «Название модели»):
+    значение выбирают из уже встречающихся в магазине или вписывают своё, повторы — норма."""
+    if attr.get("dictionary_id") or str(attr.get("type") or "String") not in ("String", "", "string"):
+        return False
+    return guess_attribute([attr]) is None
+
+
+def norm_text(t):
+    return re.sub(r"\s+", " ", str(t or "")).strip()
+
+
+def text_options(pid, key, attr):
+    """Варианты текстовой характеристики: все значения в магазине (сначала этой категории) и свои добавленные."""
+    profile = ST.get_profile(pid)
+    aid = str(attr["id"])
+    cnt, cnt_all, first = {}, {}, {}
+    for p in catalog(pid)["products"]:
+        t = norm_text(_cur_text(p["attrs"].get(aid)))
+        k = VO.value_key(t)
+        if not k:
+            continue
+        first.setdefault(k, t)
+        cnt_all[k] = cnt_all.get(k, 0) + 1
+        if cat_key(p) == key:
+            cnt[k] = cnt.get(k, 0) + 1
+    own = [norm_text(x) for x in (profile.get("text_values") or {}).get(aid) or []]
+    out, seen = [], set()
+    for k in sorted(first, key=lambda k: (-cnt.get(k, 0), -cnt_all[k], first[k].lower())):
+        out.append({"k": k, "t": first[k], "id": 0, "n": cnt.get(k, 0), "n_all": cnt_all[k], "own": False})
+        seen.add(k)
+    for t in own:
+        k = VO.value_key(t)
+        if k and k not in seen:
+            seen.add(k)
+            out.append({"k": k, "t": t, "id": 0, "n": 0, "n_all": 0, "own": True})
+    return out
+
+
 def dictionary(pid, key, attr, refresh=False):
     """Все значения справочника характеристики: [{id, value}]."""
     name = f"dict_{key.replace(':', '_')}_{attr['id']}.json"
@@ -288,7 +328,12 @@ def category_view(pid, key, attr_id, refresh_dict=False):
         options.append({"k": k, "t": text, "id": vid, "vol": vol})
         return okeys[k]
 
-    if attr["dictionary_id"]:
+    text = is_text(attr)
+    if text:
+        for o in text_options(pid, key, attr):
+            okeys[o["k"]] = len(options)
+            options.append(dict(o, vol=None))
+    elif attr["dictionary_id"]:
         for v in dictionary(pid, key, attr, refresh_dict):
             vol = VO.parse(v["value"]) if not VO.value_key(v["value"]).startswith("txt:") else None
             add_opt(v["value"], v["id"], vol)
@@ -303,7 +348,7 @@ def category_view(pid, key, attr_id, refresh_dict=False):
                "actual": {"k": VO.key_of(actual), "t": VO.text_of(actual)} if actual else None,
                "cur": {"t": ct, "k": VO.value_key(ct) if len(cur) <= 1 else "txt:" + ct.lower(), "raw": cur},
                "never": bool(is_never(p, never)), "archived": p.get("archived", False)}
-        if not attr["dictionary_id"] and actual:
+        if not attr["dictionary_id"] and actual and not text:
             for v in VO.generate(actual, s):
                 add_opt(VO.text_of(v), 0, v)
         rows.append((row, actual))
@@ -336,6 +381,12 @@ def category_view(pid, key, attr_id, refresh_dict=False):
         row["batch"] = of.get(row["pid"])
         row["nobatch"] = row["batch"] == VO.NO_BATCH       # нет в «Статистике Ozon» — не меняем
         row["hidden"] = row["batch"] in hidden             # партия скрыта — не меняем
+        if text:
+            # текстовая: меняется любой товар, кроме «Не трогать» и скрытых партий; повторы не проверяются
+            row["cands"], row["missing"], row["managed"] = [], [], False
+            row["edit"] = not row["never"] and not row["hidden"]
+            out_rows.append(row)
+            continue
         cl = VO.candidates(actual, options, s) if actual and not row["nobatch"] and not row["hidden"] else []
         row["cands"] = [[i, r[0], round(r[1] * 100, 1)] for i, r in cl]
         # та же цифра в другой единице, которой нет среди вариантов, — с причиной (видно в списке «Станет»)
@@ -360,6 +411,7 @@ def category_view(pid, key, attr_id, refresh_dict=False):
         elif row["cur"]["k"]:
             reserved.add(row["cur"]["k"])
         row["managed"] = bool(managed)
+        row["edit"] = bool(not row["never"] and cl)
         out_rows.append(row)
     order.sort()
     plan = VO.auto_plan([x[2] for x in order], cands_k, reserved)
@@ -367,10 +419,10 @@ def category_view(pid, key, attr_id, refresh_dict=False):
     # внутри партии: сверху самый большой объём, внизу самый маленький (без объёма — в самом низу)
     out_rows.sort(key=lambda r: (border.get(r["batch"], 999), -VO.size(VO.parse(r["actual"]["t"])) if r["actual"] else 1, r["pid"]))
     return {
-        "key": key, "attr": attr, "settings": s,
-        "options": [{"k": o["k"], "t": o["t"], "id": o["id"]} for o in options],
+        "key": key, "attr": attr, "settings": s, "mode": "text" if text else "vol",
+        "options": [{k: o[k] for k in ("k", "t", "id", "n", "n_all", "own") if k in o} for o in options],
         "rows": out_rows, "batches": batches, "plan": {str(k): v for k, v in plan.items()},
-        "dict_size": len(options) if attr["dictionary_id"] else None,
+        "dict_size": len(options) if attr["dictionary_id"] or text else None,
         "loaded_at": cat.get("loaded_at"), "stat": stat,
     }
 

@@ -52,17 +52,18 @@
         </div>
       </div>
       <div class="opts">
-        <label class="switch"><input type="checkbox" id="onlyCh"><span class="sw"></span>Только изменения и повторы</label>
+        <label class="switch"><input type="checkbox" id="onlyCh"><span class="sw"></span><span id="onlyChTxt">Только изменения и повторы</span></label>
         <input id="search" class="grow" placeholder="Поиск: название, SKU, артикул">
       </div>
       <div id="selBar" class="selbar hidden">
         <b id="selCnt"></b>
-        <button class="btn soft sm" data-bulk="exact">Точный объём</button>
-        <button class="btn soft sm" data-bulk="u:МБ">→ МБ</button>
-        <button class="btn soft sm" data-bulk="u:ГБ">→ ГБ</button>
-        <button class="btn soft sm" data-bulk="u:ТБ">→ ТБ</button>
-        <button class="btn soft sm" data-bulk="u:КБ">→ КБ</button>
-        <button class="btn soft sm" data-bulk="near">Ближайшее свободное</button>
+        <button class="btn soft sm text-only hidden" data-bulk="tset">Задать значение…</button>
+        <button class="btn soft sm vol-only" data-bulk="exact">Точный объём</button>
+        <button class="btn soft sm vol-only" data-bulk="u:МБ">→ МБ</button>
+        <button class="btn soft sm vol-only" data-bulk="u:ГБ">→ ГБ</button>
+        <button class="btn soft sm vol-only" data-bulk="u:ТБ">→ ТБ</button>
+        <button class="btn soft sm vol-only" data-bulk="u:КБ">→ КБ</button>
+        <button class="btn soft sm vol-only" data-bulk="near">Ближайшее свободное</button>
         <button class="btn ghost sm" data-bulk="keep">Оставить как есть</button>
         <button class="btn ghost sm" data-bulk="move" id="moveBulk">В партию…</button>
         <button class="btn ghost sm" data-bulk="never">Не трогать</button>
@@ -155,7 +156,7 @@
   <div class="actionbar-in">
     <div class="summary">
       <div class="k"><b id="kCh">0</b><span>изменится</span></div>
-      <div class="k"><b id="kDup">0</b><span>повторов</span></div>
+      <div class="k"><b id="kDup">0</b><span id="kDupL">повторов</span></div>
       <div class="k"><b id="kNever">0</b><span>не трогать</span></div>
       <div class="k"><b id="kTotal">0</b><span>товаров в категории</span></div>
     </div>
@@ -167,6 +168,8 @@
 
 <div id="modal" class="modal hidden"><div class="modal-box"><div id="modalBody"></div>
   <div class="row r"><button class="btn ghost" id="modalNo">Отмена</button><button class="btn primary" id="modalYes">Да</button></div></div></div>
+<div id="picker" class="picker hidden"><div class="pk-h"><b id="pkTitle"></b><button type="button" class="pk-x" id="pkClose" title="Закрыть">✕</button></div>
+  <input id="pkQ" placeholder="Поиск или новое значение" autocomplete="off" enterkeyhint="done"><div id="pkList" class="pk-list"></div></div>
 <div id="toast" class="toast hidden"></div>
 <script src="app.js"></script>
 </body>

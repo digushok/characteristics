@@ -430,6 +430,33 @@ body.server #quitBtn, body.server #dOpen { display: none !important; }
 .vt tr.sel td { background: #f7f6ff; }
 .dup-who { color: var(--err); font-size: 12px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* текстовая характеристика: поле выбора и список */
+.pickf { width: 100%; display: flex; align-items: center; gap: 6px; text-align: left; border: 1px solid transparent; border-radius: var(--r-sm); padding: 6px 9px; background: var(--field); cursor: pointer; color: var(--ink); }
+.pickf:hover { background: #ecedf4; }
+.pickf span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pickf i { font-style: normal; color: var(--muted); font-size: 11px; }
+.pickf.empty span { color: var(--muted); font-style: italic; }
+.pickf.chg { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.vt td.cur.cur-t { white-space: normal; max-width: 220px; }
+.picker { position: fixed; z-index: 60; background: #fff; border-radius: 12px; box-shadow: 0 12px 40px rgba(20, 20, 50, .22); padding: 10px; display: flex; flex-direction: column; gap: 8px; max-height: 380px; }
+.picker.hidden { display: none; }
+.pk-h { display: flex; align-items: center; gap: 8px; }
+.pk-h b { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 500; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; padding: 2px 6px; }
+.picker input { width: 100%; }
+.pk-list { overflow: auto; min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.pk-it { position: relative; padding: 7px 34px 7px 10px; border-radius: 8px; cursor: pointer; }
+.pk-it:hover { background: var(--field); }
+.pk-it b { display: block; font-weight: 600; color: var(--ink); word-break: break-word; }
+.pk-it span { display: block; font-size: 12px; color: var(--muted); }
+.pk-it.on { background: var(--accent-soft); }
+.pk-it.on b { color: var(--accent); }
+.pk-keep b { font-weight: 400; color: var(--ink2); font-style: italic; }
+.pk-add b { color: var(--ok); }
+.pk-del { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: 0; background: none; color: var(--muted); cursor: pointer; padding: 4px 6px; border-radius: 6px; }
+.pk-del:hover { color: var(--err); background: var(--err-soft); }
+.pk-more { padding: 8px 10px; font-size: 12.5px; color: var(--muted); }
+
 /* единицы по приоритету */
 .units { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
 .unit-r { display: flex; align-items: center; gap: 10px; background: var(--field); border-radius: var(--r-sm); padding: 6px 10px; color: var(--ink); font-size: 14px; }
@@ -567,4 +594,12 @@ body.server #quitBtn, body.server #dOpen { display: none !important; }
   .shop-row { flex-wrap: wrap; }
   .shop-row .acts { width: 100%; margin-left: 0; }
   .unit-r .ud button { width: 34px; height: 30px; }
+
+  /* выбор значения — окно снизу */
+  .pickf { padding: 10px 12px; font-size: 16px; }
+  .vt td.cur.cur-t { max-width: none; }
+  .picker { left: 0 !important; right: 0; bottom: 0; top: 12vh !important; width: auto !important; max-height: none; border-radius: 18px 18px 0 0; box-shadow: 0 0 0 100vmax rgba(20, 20, 40, .4); padding: 14px 12px calc(12px + env(safe-area-inset-bottom)); }
+  .pk-h b { font-size: 13px; white-space: normal; }
+  .pk-it { padding: 11px 40px 11px 12px; }
+  .pk-del { padding: 8px 10px; }
 }
