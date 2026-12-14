@@ -159,9 +159,9 @@ def reviews(path, shop):
 
 
 def model_ratings(profile, sku_models):
-    """Рейтинг модели = рейтинг последнего созданного SKU, у которого в характеристике указана эта модель
-    (договорённость с пользователем). sku_models: {ключ модели: SKU последней карточки}.
-    → ({ключ: {"r": 4.83, "n": 120, "sku": "…"}}, {"state": ok|none|error, "note": ...})."""
+    """Рейтинг модели = среднее арифметическое рейтингов всех её SKU (договорённость с пользователем, 1.7.1):
+    рейтинг SKU — средняя его оценок, SKU без отзывов не учитываются. sku_models: {ключ модели: [SKU]}.
+    → ({ключ: {"r": 4.83, "n": отзывов всего, "k": SKU с отзывами, "m": SKU в модели}}, {"state": ok|none|error, "note": ...})."""
     try:
         shop, _ = pick_shop(db_path(profile), profile)
         rv = reviews(db_path(profile), shop)
@@ -171,7 +171,12 @@ def model_ratings(profile, sku_models):
         return {}, {"state": "none", "note": "рейтинг неизвестен: «Статистика Ozon» не собирает отзывы "
                                              "(нужна подписка «Управление отзывами» или Premium Pro)"}
     out = {}
-    for k, sku in sku_models.items():
-        s, n = rv.get(str(sku), (0.0, 0))
-        out[k] = {"r": round(s / n, 2) if n else None, "n": n, "sku": str(sku)}
-    return out, {"state": "ok", "note": "рейтинг модели — у её последнего созданного SKU, по отзывам из «Статистики Ozon»"}
+    for k, skus in sku_models.items():
+        rs, n = [], 0
+        for sku in set(map(str, skus)):
+            s, c = rv.get(sku, (0.0, 0))
+            if c:
+                rs.append(s / c)
+                n += c
+        out[k] = {"r": round(sum(rs) / len(rs), 2) if rs else None, "n": n, "k": len(rs), "m": len(set(skus))}
+    return out, {"state": "ok", "note": "рейтинг модели — среднее рейтингов всех её SKU, по отзывам из «Статистики Ozon»"}

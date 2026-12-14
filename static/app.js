@@ -159,12 +159,12 @@ function isChangeV(V, C, r) {
 }
 const finalOf = (r) => finalOfV(VIEW, CH, r);
 const isChange = (r) => isChangeV(VIEW, CH, r);
-// рейтинг модели (= рейтинг её последнего созданного SKU): «★ 4,83 · 120 отз.»; null — у модели нет отзывов
+// рейтинг модели (= среднее арифметическое рейтингов всех её SKU): «★ 4,83 · 120 отз.»; null — у модели нет отзывов
 const fmtR = (x) => Number(x).toLocaleString("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 2 });
 function rateHtml(o, V) {
   V = V || VIEW;
   if (!o || !V || !V.rating || !["ok", "demo"].includes(V.rating.state)) return "";
-  const tip = `Рейтинг модели — у её последнего созданного SKU${o.rs ? " " + o.rs : ""}`;
+  const tip = `Рейтинг модели — среднее рейтингов всех её SKU: с отзывами ${o.rk || 0} из ${o.rm || 0}, отзывов ${o.rn || 0}`;
   return o.r ? `<span class="rate" title="${esc(tip)}">★ ${fmtR(o.r)} · ${fmt(o.rn)} отз.</span>` : `<span class="rate none" title="${esc(tip)}">нет отзывов</span>`;
 }
 const optByK = (V, k) => k ? V.options.find((o) => o.k === k) : null;

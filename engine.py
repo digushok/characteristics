@@ -281,19 +281,17 @@ def _demo_rating(k):
 
 
 def model_ratings(pid, attr):
-    """Рейтинг каждой модели магазина — рейтинг её последнего созданного SKU: {ключ: {r, n, sku}}, пояснение {state, note}."""
+    """Рейтинг каждой модели магазина — среднее арифметическое рейтингов всех её SKU (у кого есть отзывы):
+    {ключ: {r, n — отзывов всего, k — SKU с отзывами, m — SKU в модели}}, пояснение {state, note}."""
     profile = ST.get_profile(pid)
     aid = str(attr["id"])
-    last = {}                       # модель → (дата создания, SKU) самой новой карточки с этой моделью
+    skus = {}                       # модель → все SKU с этой моделью
     for p in catalog(pid)["products"]:
         k = VO.value_key(norm_text(_cur_text(p["attrs"].get(aid))))
         if k and p.get("sku"):
-            t = (_ts(p.get("created_at")), int(p.get("id") or 0))
-            if k not in last or t > last[k][0]:
-                last[k] = (t, str(p["sku"]))
-    skus = {k: v[1] for k, v in last.items()}
+            skus.setdefault(k, []).append(str(p["sku"]))
     if profile.get("demo") and not profile.get("ozon_data_db"):
-        return ({k: dict(_demo_rating(k + sku), sku=sku) for k, sku in skus.items()},
+        return ({k: dict(_demo_rating(k), k=len(v), m=len(v)) for k, v in skus.items()},
                 {"state": "demo", "note": "демо: рейтинг выдуманный"})
     return SD.model_ratings(profile, skus)
 
@@ -364,7 +362,7 @@ def category_view(pid, key, attr_id, refresh_dict=False):
         for o in text_options(pid, key, attr):
             okeys[o["k"]] = len(options)
             rt = ratings.get(o["k"]) or {}
-            options.append(dict(o, vol=None, r=rt.get("r"), rn=rt.get("n", 0), rs=rt.get("sku", "")))
+            options.append(dict(o, vol=None, r=rt.get("r"), rn=rt.get("n", 0), rk=rt.get("k", 0), rm=rt.get("m", 0)))
     elif attr["dictionary_id"]:
         for v in dictionary(pid, key, attr, refresh_dict):
             vol = VO.parse(v["value"]) if not VO.value_key(v["value"]).startswith("txt:") else None
@@ -452,7 +450,7 @@ def category_view(pid, key, attr_id, refresh_dict=False):
     out_rows.sort(key=lambda r: (border.get(r["batch"], 999), -VO.size(VO.parse(r["actual"]["t"])) if r["actual"] else 1, r["pid"]))
     return {
         "key": key, "attr": attr, "settings": s, "mode": "text" if text else "vol",
-        "options": [{k: o[k] for k in ("k", "t", "id", "n", "n_all", "own", "r", "rn", "rs") if k in o} for o in options],
+        "options": [{k: o[k] for k in ("k", "t", "id", "n", "n_all", "own", "r", "rn", "rk", "rm") if k in o} for o in options],
         "rating": rinfo,
         "rows": out_rows, "batches": batches, "plan": {str(k): v for k, v in plan.items()},
         "dict_size": len(options) if attr["dictionary_id"] or text else None,
