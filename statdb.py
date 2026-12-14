@@ -129,3 +129,49 @@ def key_of(g, p):
     if not g:
         return None
     return g["by_sku"].get(str(p.get("sku") or "")) or g["by_pid"].get(str(p.get("id") or ""))
+
+
+def reviews(path, shop):
+    """Оценки покупателей по SKU из «Статистики Ozon» (таблица hist_review): {sku: (сумма оценок, их число)}
+    или None — отзывы не собираются (нет подписки «Управление отзывами» / Premium Pro). В расчёт — только отзывы,
+    которые участвуют в рейтинге товара (is_rating_participant; неизвестно — участвует), как product_rating витрины."""
+    c = connect(path)
+    try:
+        if not _has_table(c, "hist_review"):
+            return None
+        collected = c.execute("SELECT 1 FROM hist_review WHERE shop=? LIMIT 1", (shop,)).fetchone()
+        if not collected and _has_table(c, "run_methods"):
+            collected = c.execute("SELECT 1 FROM run_methods WHERE shop=? AND collector='reviews' AND status='ok' "
+                                  "LIMIT 1", (shop,)).fetchone()
+        if not collected:
+            return None
+        part = "COALESCE(is_rating_participant, 1)=1" if "is_rating_participant" in _columns(c, "hist_review") else "1"
+        out = {}
+        for sku, s, k in c.execute(
+                f"SELECT sku, SUM(rating), COUNT(*) FROM hist_review WHERE shop=? AND sku IS NOT NULL "
+                f"AND rating BETWEEN 1 AND 5 AND {part} GROUP BY sku", (shop,)):
+            out[str(sku)] = (float(s or 0), int(k or 0))
+        return out
+    except sqlite3.Error as e:
+        raise StatError(f"Отзывы в базе «Статистики Ozon» не читаются: {e}")
+    finally:
+        c.close()
+
+
+def model_ratings(profile, sku_models):
+    """Рейтинг модели = рейтинг последнего созданного SKU, у которого в характеристике указана эта модель
+    (договорённость с пользователем). sku_models: {ключ модели: SKU последней карточки}.
+    → ({ключ: {"r": 4.83, "n": 120, "sku": "…"}}, {"state": ok|none|error, "note": ...})."""
+    try:
+        shop, _ = pick_shop(db_path(profile), profile)
+        rv = reviews(db_path(profile), shop)
+    except StatError as e:
+        return {}, {"state": "error", "note": f"рейтинг неизвестен: {e}"}
+    if rv is None:
+        return {}, {"state": "none", "note": "рейтинг неизвестен: «Статистика Ozon» не собирает отзывы "
+                                             "(нужна подписка «Управление отзывами» или Premium Pro)"}
+    out = {}
+    for k, sku in sku_models.items():
+        s, n = rv.get(str(sku), (0.0, 0))
+        out[k] = {"r": round(s / n, 2) if n else None, "n": n, "sku": str(sku)}
+    return out, {"state": "ok", "note": "рейтинг модели — у её последнего созданного SKU, по отзывам из «Статистики Ozon»"}

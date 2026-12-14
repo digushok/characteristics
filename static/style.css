@@ -433,9 +433,9 @@ body.server #quitBtn, body.server #dOpen { display: none !important; }
 /* текстовая характеристика: поле выбора и список */
 .pickf { width: 100%; display: flex; align-items: center; gap: 6px; text-align: left; border: 1px solid transparent; border-radius: var(--r-sm); padding: 6px 9px; background: var(--field); cursor: pointer; color: var(--ink); }
 .pickf:hover { background: #ecedf4; }
-.pickf span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pickf > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pickf i { font-style: normal; color: var(--muted); font-size: 11px; }
-.pickf.empty span { color: var(--muted); font-style: italic; }
+.pickf.empty > span { color: var(--muted); font-style: italic; }
 .pickf.chg { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .vt td.cur.cur-t { white-space: normal; max-width: 220px; }
 .picker { position: fixed; z-index: 60; background: #fff; border-radius: 12px; box-shadow: 0 12px 40px rgba(20, 20, 50, .22); padding: 10px; display: flex; flex-direction: column; gap: 8px; max-height: 380px; }
@@ -602,4 +602,21 @@ body.server #quitBtn, body.server #dOpen { display: none !important; }
   .pk-h b { font-size: 13px; white-space: normal; }
   .pk-it { padding: 11px 40px 11px 12px; }
   .pk-del { padding: 8px 10px; }
+}
+
+/* рейтинг модели и окно «Изменить партию» (1.7.0) */
+.rate { display: inline-block; margin-left: 6px; font-size: 12px; font-weight: 600; color: #b45309; white-space: nowrap; }
+.rate.none { color: var(--muted); font-weight: 400; }
+.pk-it .rate { margin-left: 8px; }
+.bedit { margin-left: auto; }
+.bedit + .bhide { margin-left: 6px; }
+.be-f { display: flex; flex-wrap: wrap; gap: 12px; margin: 10px 0; }
+.be-f label { display: flex; flex-direction: column; gap: 4px; flex: 1 1 240px; }
+.be-f label > span { font-size: 12px; color: var(--muted); }
+.be-f select, .be-f .pickf { width: 100%; }
+@media (max-width: 700px) { .bedit { margin-left: 0; } }
+.pv .new.dupv { color: var(--err); }
+@media (max-width: 700px) {
+  #beTbl .be-h { display: none; }
+  #beTbl td.old[data-l]::before { content: attr(data-l) ": "; color: var(--muted); font-size: 11.5px; }
 }

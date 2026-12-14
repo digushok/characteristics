@@ -1,4 +1,5 @@
 """Работа с Озоном: товары магазина, характеристики, справочники, применение изменений и откат."""
+import hashlib
 import os
 import re
 import threading
@@ -237,6 +238,11 @@ def is_text(attr):
     return guess_attribute([attr]) is None
 
 
+def is_model(attr):
+    """«Название модели»: у таких значений показываем общий рейтинг модели."""
+    return is_text(attr) and "модел" in str(attr.get("name") or "").lower()
+
+
 def norm_text(t):
     return re.sub(r"\s+", " ", str(t or "")).strip()
 
@@ -266,6 +272,30 @@ def text_options(pid, key, attr):
             seen.add(k)
             out.append({"k": k, "t": t, "id": 0, "n": 0, "n_all": 0, "own": True})
     return out
+
+
+def _demo_rating(k):
+    """Демо-магазин без базы «Статистики»: выдуманный, но постоянный рейтинг модели — чтобы было видно, как выглядит."""
+    h = int(hashlib.md5(k.encode("utf-8")).hexdigest()[:6], 16)
+    return {"r": round(4.0 + (h % 100) / 100, 2), "n": 3 + h % 240} if h % 7 else {"r": None, "n": 0}
+
+
+def model_ratings(pid, attr):
+    """Рейтинг каждой модели магазина — рейтинг её последнего созданного SKU: {ключ: {r, n, sku}}, пояснение {state, note}."""
+    profile = ST.get_profile(pid)
+    aid = str(attr["id"])
+    last = {}                       # модель → (дата создания, SKU) самой новой карточки с этой моделью
+    for p in catalog(pid)["products"]:
+        k = VO.value_key(norm_text(_cur_text(p["attrs"].get(aid))))
+        if k and p.get("sku"):
+            t = (_ts(p.get("created_at")), int(p.get("id") or 0))
+            if k not in last or t > last[k][0]:
+                last[k] = (t, str(p["sku"]))
+    skus = {k: v[1] for k, v in last.items()}
+    if profile.get("demo") and not profile.get("ozon_data_db"):
+        return ({k: dict(_demo_rating(k + sku), sku=sku) for k, sku in skus.items()},
+                {"state": "demo", "note": "демо: рейтинг выдуманный"})
+    return SD.model_ratings(profile, skus)
 
 
 def dictionary(pid, key, attr, refresh=False):
@@ -329,10 +359,12 @@ def category_view(pid, key, attr_id, refresh_dict=False):
         return okeys[k]
 
     text = is_text(attr)
+    ratings, rinfo = (model_ratings(pid, attr) if is_model(attr) else ({}, None))
     if text:
         for o in text_options(pid, key, attr):
             okeys[o["k"]] = len(options)
-            options.append(dict(o, vol=None))
+            rt = ratings.get(o["k"]) or {}
+            options.append(dict(o, vol=None, r=rt.get("r"), rn=rt.get("n", 0), rs=rt.get("sku", "")))
     elif attr["dictionary_id"]:
         for v in dictionary(pid, key, attr, refresh_dict):
             vol = VO.parse(v["value"]) if not VO.value_key(v["value"]).startswith("txt:") else None
@@ -420,7 +452,8 @@ def category_view(pid, key, attr_id, refresh_dict=False):
     out_rows.sort(key=lambda r: (border.get(r["batch"], 999), -VO.size(VO.parse(r["actual"]["t"])) if r["actual"] else 1, r["pid"]))
     return {
         "key": key, "attr": attr, "settings": s, "mode": "text" if text else "vol",
-        "options": [{k: o[k] for k in ("k", "t", "id", "n", "n_all", "own") if k in o} for o in options],
+        "options": [{k: o[k] for k in ("k", "t", "id", "n", "n_all", "own", "r", "rn", "rs") if k in o} for o in options],
+        "rating": rinfo,
         "rows": out_rows, "batches": batches, "plan": {str(k): v for k, v in plan.items()},
         "dict_size": len(options) if attr["dictionary_id"] or text else None,
         "loaded_at": cat.get("loaded_at"), "stat": stat,

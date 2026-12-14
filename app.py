@@ -176,7 +176,8 @@ def api_category_attrs(b):
     key = str(b.get("key") or "")
     attrs = E.attributes(pid, key, refresh=bool(b.get("refresh")))
     chosen = (ST.get_profile(pid)["cats"].get(key) or {}).get("attr_id") or E.guess_attribute(attrs)
-    return {"attrs": attrs, "chosen": chosen}
+    model = next((a["id"] for a in attrs if E.is_model(a)), None)
+    return {"attrs": attrs, "chosen": chosen, "vol_id": E.guess_attribute(attrs), "model_id": model}
 
 
 def api_category_view(b):
@@ -187,7 +188,8 @@ def api_category_view(b):
 
     def fn(p):
         p["cats"].setdefault(key, {})["attr_id"] = int(aid)
-    ST.update_profile(pid, fn)
+    if not b.get("peek"):            # peek — для окна «Изменить партию»: выбранную характеристику не запоминаем
+        ST.update_profile(pid, fn)
     return E.category_view(pid, key, aid, refresh_dict=bool(b.get("refresh")))
 
 
@@ -268,6 +270,40 @@ def api_apply(b):
     if not changes:
         raise OzonError("Нет изменений")
     return {"job": E.start_job("Изменение характеристик", lambda pr: E.apply_changes(pid, key, attr, changes, pr))}
+
+
+def _changes(attr, items):
+    changes = []
+    for ch in items or []:
+        t, vid = E.norm_text(ch.get("t")), int(ch.get("id") or 0)
+        if attr["dictionary_id"] and not vid:
+            raise OzonError(f"Значение «{t}» не из справочника Озона")
+        changes.append({"pid": int(ch["pid"]), "values": [{"dictionary_value_id": vid, "value": t}]})
+    return changes
+
+
+def api_apply_many(b):
+    """Партия целиком: несколько характеристик (объём и модель) одной задачей — parts: [{attr_id, changes}].
+    Каждая характеристика — своя запись журнала (откат по отдельности)."""
+    _no_busy()
+    pid = _pid()
+    key = str(b.get("key") or "")
+    parts = [(_attr(pid, key, x.get("attr_id")), _changes(_attr(pid, key, x.get("attr_id")), x.get("changes")))
+             for x in b.get("parts") or []]
+    parts = [(a, ch) for a, ch in parts if ch]
+    if not parts:
+        raise OzonError("Нет изменений")
+
+    def run(pr):
+        out = {"ok": 0, "total": 0, "entry": None, "entries": []}
+        for a, ch in parts:
+            r = E.apply_changes(pid, key, a, ch, pr)
+            out["ok"] += r["ok"]
+            out["total"] += r["total"]
+            out["entries"].append(r["entry"])
+            out["entry"] = out["entry"] or r["entry"]
+        return out
+    return {"job": E.start_job("Изменение партии", run)}
 
 
 def api_text_value(b):
@@ -421,6 +457,7 @@ ROUTES = {
     "/api/batch/hide": api_batch_hide,
     "/api/stat/shops": api_stat_shops,
     "/api/apply": api_apply,
+    "/api/apply_many": api_apply_many,
     "/api/text/value": api_text_value,
     "/api/journal": api_journal,
     "/api/journal/get": api_journal_get,
