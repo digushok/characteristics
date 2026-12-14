@@ -620,3 +620,10 @@ body.server #quitBtn, body.server #dOpen { display: none !important; }
   #beTbl .be-h { display: none; }
   #beTbl td.old[data-l]::before { content: attr(data-l) ": "; color: var(--muted); font-size: 11.5px; }
 }
+
+/* смена артикула (1.8.0) */
+.ids .offer { cursor: pointer; border-bottom: 1px dashed currentColor; }
+.ids .offer:hover { color: var(--accent); }
+.of-rep { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; }
+.of-rep input { flex: 1 1 140px; }
+.of-t input { width: 100%; min-width: 160px; font: inherit; }
