@@ -306,6 +306,19 @@ def api_apply_many(b):
     return {"job": E.start_job("Изменение партии", run)}
 
 
+def api_offers(b):
+    """Смена артикулов: changes [{pid, new}]; check — только проверить (ошибки без записи)."""
+    pid = _pid()
+    key = str(b.get("key") or "")
+    changes = [{"pid": int(c["pid"]), "new": E.norm_text(c.get("new"))} for c in b.get("changes") or []]
+    if not changes:
+        raise OzonError("Нет изменений")
+    if b.get("check"):
+        return {"errors": E.check_offers(pid, changes)}
+    _no_busy()
+    return {"job": E.start_job("Смена артикулов", lambda pr: E.change_offers(pid, key, changes, pr))}
+
+
 def api_text_value(b):
     """Своё значение текстовой характеристики («Название модели»): добавить в список выбора или убрать.
     Хранится у магазина по номеру характеристики — общее для всех категорий."""
@@ -458,6 +471,7 @@ ROUTES = {
     "/api/stat/shops": api_stat_shops,
     "/api/apply": api_apply,
     "/api/apply_many": api_apply_many,
+    "/api/offers": api_offers,
     "/api/text/value": api_text_value,
     "/api/journal": api_journal,
     "/api/journal/get": api_journal_get,

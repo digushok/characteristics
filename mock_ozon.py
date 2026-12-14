@@ -219,6 +219,24 @@ class MockOzon:
         self._save()
         return 200, {"task_id": tid}
 
+    def h_v1_product_update_offer_id(self, b):
+        byoffer = {p["offer_id"]: p for p in self.state["products"]}
+        errors = []
+        for it in b.get("update_offer_id") or []:
+            p, new = byoffer.get(it.get("offer_id")), str(it.get("new_offer_id") or "")
+            if not p:
+                errors.append({"offer_id": it.get("offer_id"), "message": "товар не найден"})
+            elif not new or len(new) > 50:
+                errors.append({"offer_id": p["offer_id"], "message": "неверный артикул"})
+            elif new in byoffer and byoffer[new] is not p:
+                errors.append({"offer_id": p["offer_id"], "message": "артикул уже используется"})
+            else:
+                byoffer.pop(p["offer_id"], None)
+                p["offer_id"] = new
+                byoffer[new] = p
+        self._save()
+        return 200, {"errors": errors}
+
     def h_v1_product_import_info(self, b):
         t = self.state["tasks"].get(str(b.get("task_id")))
         if not t:

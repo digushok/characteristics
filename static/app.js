@@ -248,7 +248,7 @@ function rowHtml(r, use) {
   } else sel = `<span class="muted small">—</span>`;
   return `<tr data-pid="${r.pid}" class="${r.never ? "never" : ""} ${SEL.has(r.pid) ? "sel" : ""}">
     <td class="ck"><input type="checkbox" data-sel="${r.pid}" ${SEL.has(r.pid) ? "checked" : ""}></td>
-    <td class="nm"><div class="pname" title="${esc(r.name)}">${esc(r.name)}</div><div class="ids">SKU ${esc(r.sku || "—")} · ${esc(r.offer_id)} · создан ${esc(dt(r.created_at))}</div></td>
+    <td class="nm"><div class="pname" title="${esc(r.name)}">${esc(r.name)}</div><div class="ids">SKU ${esc(r.sku || "—")} · <span class="offer" data-offer="${r.pid}" title="Изменить артикул">${esc(r.offer_id)} ✎</span> · создан ${esc(dt(r.created_at))}</div></td>
     <td class="vol" data-l="Объём">${r.actual ? esc(r.actual.t) : '<span class="muted">?</span>'}</td>
     <td class="cur ${dup && !ch ? "dup" : ""}" data-l="Сейчас">${esc(r.cur.t || "—")}</td>
     <td class="nw" data-l="Станет">${sel}</td>
@@ -263,7 +263,7 @@ function rowHtmlText(r, ch) {
     : `<span class="muted small">—</span>`;
   return `<tr data-pid="${r.pid}" class="${r.never ? "never" : ""} ${SEL.has(r.pid) ? "sel" : ""}">
     <td class="ck"><input type="checkbox" data-sel="${r.pid}" ${SEL.has(r.pid) ? "checked" : ""}></td>
-    <td class="nm"><div class="pname" title="${esc(r.name)}">${esc(r.name)}</div><div class="ids">SKU ${esc(r.sku || "—")} · ${esc(r.offer_id)} · создан ${esc(dt(r.created_at))}</div></td>
+    <td class="nm"><div class="pname" title="${esc(r.name)}">${esc(r.name)}</div><div class="ids">SKU ${esc(r.sku || "—")} · <span class="offer" data-offer="${r.pid}" title="Изменить артикул">${esc(r.offer_id)} ✎</span> · создан ${esc(dt(r.created_at))}</div></td>
     <td class="vol" data-l="Объём">${r.actual ? esc(r.actual.t) : ""}</td>
     <td class="cur cur-t" data-l="Сейчас">${esc(r.cur.t || "—")}${r.cur.t ? `<div>${rateHtml(optByK(VIEW, r.cur.k))}</div>` : ""}</td>
     <td class="nw" data-l="Станет">${sel}</td>
@@ -304,6 +304,8 @@ $("#vt").addEventListener("click", async (e) => {
     const r = rowBy(pk.dataset.pick);
     return openPicker(pk, { row: r, onPick: (i) => { if (i === null) delete CH[r.pid]; else CH[r.pid] = i; if (!isChange(r)) delete CH[r.pid]; renderView(); } });
   }
+  const of = e.target.closest("[data-offer]");
+  if (of) return openOffers([rowBy(of.dataset.offer)]);
   const be = e.target.closest("[data-bedit]");
   if (be) return openBatchEdit(be.dataset.bedit);
   const b = e.target.closest("[data-bhide],[data-bshow]"); if (!b) return;
@@ -355,6 +357,7 @@ $("#selBar").addEventListener("click", async (e) => {
     return;
   }
   if (act === "move") return moveBatch(rows);
+  if (act === "offers") return openOffers(rows);
   const editable = rows.filter((r) => r.edit);
   if (act === "tset") {
     if (!editable.length) return toast("Среди выбранных нет товаров, которые можно менять", true);
@@ -487,6 +490,44 @@ function beRender() {
     + (st.dups ? `<div class="banner err">Будут повторы объёма у ${st.dups} товаров партии (с другими товарами категории)</div>` : "")
     + `<p>Изменится значений: <b>${st.n}</b>. Названия товаров не меняются, старые значения сохранятся в журнале — можно «Откатить».</p>`;
   $("#modalYes").textContent = st.n ? `Применить (${st.n})` : "Закрыть";
+}
+
+/* ---------------- смена артикула ---------------- */
+// Окно «было → станет» по артикулам: каждое поле можно поправить, «заменить часть текста во всех»; перед записью —
+// проверка на сервере (не пусто, ≤ 50 знаков, без повторов в магазине). Запись — /v1/product/update/offer-id, журнал и откат.
+async function openOffers(rows) {
+  rows = rows.filter(Boolean);
+  if (!rows.length) return;
+  const val = Object.fromEntries(rows.map((r) => [r.pid, r.offer_id]));
+  let errs = [];
+  for (;;) {
+    const html = `<h3>Изменить артикул${rows.length > 1 ? ` — ${rows.length} товаров` : ""}</h3>
+      <div class="banner warn">SKU и карточка не меняются, «Поставки» и «Статистика» связывают товары по SKU. Но в уже созданных и не отгруженных заявках на поставку останется старый артикул — меняйте до создания поставки или после отгрузки.</div>
+      ${rows.length > 1 ? `<div class="of-rep"><input id="ofA" placeholder="заменить текст"><span>на</span><input id="ofB" placeholder="новый текст"><button class="btn soft sm" id="ofGo" type="button">Заменить во всех</button></div>` : ""}
+      ${errs.length ? `<div class="banner err">${errs.map(esc).join("<br>")}</div>` : ""}
+      <div class="pv"><table class="grid pvt of-t">${rows.map((r) => `<tr><td class="pname" title="${esc(r.name)}">${esc(r.name)}</td><td class="old">${esc(r.offer_id)}</td><td class="arrow">→</td><td class="new"><input data-of="${r.pid}" value="${esc(val[r.pid])}" maxlength="50"></td></tr>`).join("")}</table></div>
+      <p class="muted small">Изменится: <b id="ofN">0</b>. Старые артикулы сохранятся в журнале — можно «Откатить».</p>`;
+    const done = modal(html, "Применить", { wide: true });
+    const count = () => { const n = rows.filter((r) => val[r.pid].trim() && val[r.pid].trim() !== r.offer_id).length; $("#ofN").textContent = n; $("#modalYes").textContent = n ? `Применить (${n})` : "Применить"; };
+    $("#modalBody").oninput = (e) => { if (e.target.dataset.of) { val[e.target.dataset.of] = e.target.value; count(); } };
+    if ($("#ofGo")) $("#ofGo").onclick = () => {
+      const a = $("#ofA").value, b = $("#ofB").value;
+      if (!a) return toast("Впишите, какой текст заменить", true);
+      for (const r of rows) { val[r.pid] = val[r.pid].split(a).join(b); const i = $(`[data-of="${r.pid}"]`); if (i) i.value = val[r.pid]; }
+      count();
+    };
+    count();
+    const ok = await done;
+    $("#modalBody").oninput = null;
+    if (!ok) return;
+    const changes = rows.map((r) => ({ pid: r.pid, new: val[r.pid].replace(/\s+/g, " ").trim() })).filter((c) => c.new !== rowBy(c.pid).offer_id);
+    if (!changes.length) return toast("Артикулы не изменились");
+    try { errs = (await api("/api/offers", { key: VIEW.key, changes, check: true })).errors; } catch (e) { errs = [e.message]; }
+    if (errs.length) continue;
+    await runInModal("Меняю артикулы…", () => api("/api/offers", { key: VIEW.key, changes }));
+    await loadView();
+    return;
+  }
 }
 
 /* ---------------- проверка и применение ---------------- */

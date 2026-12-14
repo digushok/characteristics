@@ -553,8 +553,121 @@ def _patch_catalog(pid, attr_id, values_by_pid):
         ST.save(pid, "catalog.json", cat)
 
 
+OFFER = "offer"                 # «характеристика» журнала для смены артикула
+OFFER_ATTR = {"id": OFFER, "name": "Артикул"}
+OFFER_MAX = 50                  # длина артикула у Озона
+OFFER_CHUNK = 250               # товаров в одном /v1/product/update/offer-id
+
+
+def check_offers(pid, changes):
+    """changes: [{pid, new}] → список ошибок (пусто — можно менять). Артикул не пустой, ≤ 50 знаков,
+    без повторов в магазине с учётом остальных изменений."""
+    prods = catalog(pid)["products"]
+    by = {p["id"]: p for p in prods}
+    new = {int(c["pid"]): norm_text(c.get("new")) for c in changes}
+    errs, final = [], {}
+    for p in prods:
+        final.setdefault(new.get(p["id"], p["offer_id"]).lower(), []).append(p)
+    for x, t in new.items():
+        p = by.get(x)
+        if not p:
+            errs.append(f"Товар {x} не найден — обновите товары из Озона")
+        elif not t:
+            errs.append(f"{p['offer_id']}: пустой артикул")
+        elif len(t) > OFFER_MAX:
+            errs.append(f"{t}: длиннее {OFFER_MAX} знаков")
+        elif len(final.get(t.lower(), [])) > 1:
+            other = next(q for q in final[t.lower()] if q["id"] != x)
+            errs.append(f"{t}: такой артикул будет и у «{other['name'][:60]}»")
+    return errs
+
+
+def _send_offers(client, items, progress):
+    """items: [{offer_id (старый), new}] → {старый offer_id: (status, error)}."""
+    res = {}
+    for i in range(0, len(items), OFFER_CHUNK):
+        part = items[i:i + OFFER_CHUNK]
+        js = client.post("/v1/product/update/offer-id",
+                         {"update_offer_id": [{"offer_id": it["offer_id"], "new_offer_id": it["new"]} for it in part]})
+        errs = {}
+        for e in (js.get("errors") or (js.get("result") or {}).get("errors") or []) if isinstance(js, dict) else []:
+            if isinstance(e, dict):
+                errs[str(e.get("offer_id") or "")] = e.get("message") or e.get("code") or "ошибка Озона"
+        for it in part:
+            res[it["offer_id"]] = ("failed", errs[it["offer_id"]]) if it["offer_id"] in errs else ("ok", "")
+        if progress:
+            progress(f"Артикулы: отправлено {min(i + OFFER_CHUNK, len(items))} из {len(items)}")
+    return res
+
+
+def change_offers(pid, key, changes, progress, kind="apply", rollback_of=None):
+    """Смена артикулов: changes [{pid, new}]. Запись журнала — как у характеристик (attr_id = "offer"), откат тот же."""
+    profile = ST.get_profile(pid)
+    if kind != "rollback":
+        errs = check_offers(pid, changes)
+        if errs:
+            raise OzonError("Артикулы не подходят: " + "; ".join(errs[:5]) + (f" и ещё {len(errs) - 5}" if len(errs) > 5 else ""))
+    cat = catalog(pid)
+    by = {p["id"]: p for p in cat["products"]}
+    never = _never_set(profile)
+    entry = {"id": ST.new_entry_id(), "time": time.strftime("%Y-%m-%d %H:%M:%S"), "kind": kind,
+             "rollback_of": rollback_of, "key": key, "category": (cat.get("names") or {}).get(key, {}).get("type") or key,
+             "attr_id": OFFER, "attr_name": OFFER_ATTR["name"], "items": [], "demo": bool(profile.get("demo"))}
+    send = []
+    for ch in changes:
+        p = by.get(int(ch["pid"]))
+        if not p:
+            continue
+        new = norm_text(ch["new"])
+        it = {"pid": p["id"], "offer_id": p["offer_id"], "sku": p.get("sku") or "", "name": p["name"],
+              "old": [{"dictionary_value_id": 0, "value": p["offer_id"]}], "new": [{"dictionary_value_id": 0, "value": new}],
+              "status": "wait", "error": ""}
+        if is_never(p, never) and kind != "rollback":
+            it.update(status="skipped", error="товар в списке «Не трогать»")
+        elif new == p["offer_id"]:
+            it.update(status="skipped", error="артикул уже такой")
+        else:
+            send.append(it)
+        entry["items"].append(it)
+    ST.save_entry(pid, entry)
+    if not send:
+        raise OzonError("Нечего менять")
+    progress(f"Меняю артикул у {len(send)} товаров…")
+    try:
+        res = _send_offers(make_client(profile), [{"offer_id": it["offer_id"], "new": it["new"][0]["value"]} for it in send],
+                           progress)
+    except OzonError as e:
+        for it in send:
+            it.update(status="failed", error=str(e))
+        ST.save_entry(pid, entry)
+        raise
+    done = {}
+    for it in send:
+        st, err = res.get(it["offer_id"], ("failed", "нет в ответе Озона"))
+        it.update(status=st, error=err)
+        if st == "ok":
+            done[it["pid"]] = it["new"][0]["value"]
+    _patch_offers(pid, done)
+    ST.save_entry(pid, entry)
+    ok = sum(1 for it in send if it["status"] == "ok")
+    progress(f"Готово: артикул изменён у {ok} из {len(send)}")
+    return {"entry": entry["id"], "ok": ok, "total": len(send)}
+
+
+def _patch_offers(pid, offer_by_pid):
+    with ST._LOCK:
+        cat = catalog(pid)
+        for p in cat["products"]:
+            if p["id"] in offer_by_pid:
+                p["offer_id"] = offer_by_pid[p["id"]]
+        ST.save(pid, "catalog.json", cat)
+
+
 def apply_changes(pid, key, attr, changes, progress, kind="apply", rollback_of=None):
     """changes: [{pid, values: [{dictionary_value_id, value}]}]. Пишет запись журнала."""
+    if attr["id"] == OFFER:
+        return change_offers(pid, key, [{"pid": c["pid"], "new": _cur_text(c["values"])} for c in changes], progress,
+                             kind, rollback_of)
     profile = ST.get_profile(pid)
     cat = catalog(pid)
     by = {p["id"]: p for p in cat["products"]}
@@ -621,9 +734,11 @@ def verify(pid, eid, progress):
     c = make_client(ST.get_profile(pid))
     ids = [it["pid"] for it in e["items"]]
     now = {}
+    offer = e["attr_id"] == OFFER
     for i in range(0, len(ids), 1000):
         for p in read_attributes(c, {"product_id": [str(x) for x in ids[i:i + 1000]], "visibility": "ALL"}):
-            now[p["id"]] = p["attrs"].get(str(e["attr_id"])) or []
+            now[p["id"]] = ([{"dictionary_value_id": 0, "value": p["offer_id"]}] if offer
+                            else p["attrs"].get(str(e["attr_id"])) or [])
     same = 0
     for it in e["items"]:
         if it["pid"] not in now or it["status"] == "skipped":
@@ -638,6 +753,9 @@ def verify(pid, eid, progress):
             it["error"] = f"сейчас в Озоне: {cur or 'пусто'}"
     e["verified"] = time.strftime("%Y-%m-%d %H:%M:%S")
     ST.save_entry(pid, e)
-    _patch_catalog(pid, e["attr_id"], now)
+    if offer:
+        _patch_offers(pid, {k: _cur_text(v) for k, v in now.items()})
+    else:
+        _patch_catalog(pid, e["attr_id"], now)
     progress(f"Совпадает с Озоном: {same} из {len(e['items'])}")
     return {"same": same, "total": len(e["items"])}
