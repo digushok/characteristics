@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 CARDS = (17028741, 93229, "Карта памяти", "Электроника")
 FLASH = (17028742, 93230, "USB-флеш-накопитель", "Электроника")
-A_VOL, A_BRAND, A_COLOR, A_SPEED = 4383, 85, 10096, 6620
+A_VOL, A_BRAND, A_COLOR, A_SPEED, A_MODEL = 4383, 85, 10096, 6620, 9048
 
 NUMS = [1, 2, 4, 8, 16, 20, 24, 28, 30, 31, 32, 33, 34, 36, 40, 48, 50, 60, 62, 63, 64, 65, 66, 70, 80, 96, 100,
         110, 120, 124, 125, 126, 127, 128, 129, 130, 132, 140, 150, 160, 200, 240, 250, 255, 256, 257, 260, 300,
@@ -66,7 +66,7 @@ def _seed():
                 alt = {"МБ": ["МБ", "ГБ"], "ТБ": ["ТБ", "МБ"], "КБ": ["КБ", "ТБ"]}[state]
                 cur = f"{num} {alt[0] if unit != alt[0] else alt[1]}"
             prods.append(_prod(pid, f"MSD-{brands[bi][:3].upper()}-{num}{'T' if unit == 'ТБ' else 'G'}", name,
-                               created, CARDS, cur, brands[bi]))
+                               created, CARDS, cur, brands[bi], f"{brands[bi]} microSDXC Pro" if bi % 3 else ""))
     # товар без объёма в названии
     pid += 1
     prods.append(_prod(pid, "ADAPT-SD", "Адаптер microSD → SD", now - timedelta(days=70), CARDS, "Не указан", "Netac"))
@@ -74,13 +74,13 @@ def _seed():
     for num in (16, 32, 64, 128, 256):
         pid += 1
         prods.append(_prod(pid, f"USB-{num}", f"USB-флешка Netac U351 {num} ГБ, USB 3.0, металл",
-                           now - timedelta(days=12, hours=num % 7), FLASH, f"{num} ГБ", "Netac"))
+                           now - timedelta(days=12, hours=num % 7), FLASH, f"{num} ГБ", "Netac", "Netac U351"))
     return {"products": prods, "tasks": {}, "task_seq": 1000}
 
 
-def _prod(pid, offer, name, created, cat, vol, brand):
+def _prod(pid, offer, name, created, cat, vol, brand, model=""):
     vid = DICT_BY_VAL.get(vol, 0)
-    return {
+    p = {
         "id": pid, "offer_id": offer, "name": name, "sku": str(pid + 1300000000),
         "description_category_id": cat[0], "type_id": cat[1], "created_at": _iso(created),
         "attributes": [
@@ -89,6 +89,9 @@ def _prod(pid, offer, name, created, cat, vol, brand):
             {"id": A_COLOR, "complex_id": 0, "values": [{"dictionary_value_id": 2, "value": "черный"}]},
         ],
     }
+    if model:
+        p["attributes"].append({"id": A_MODEL, "complex_id": 0, "values": [{"dictionary_value_id": 0, "value": model}]})
+    return p
 
 
 class MockOzon:
@@ -169,6 +172,7 @@ class MockOzon:
         return 200, {"result": [
             {"id": A_BRAND, "name": "Бренд", "dictionary_id": 28732849, "is_collection": False, "type": "String", "group_name": ""},
             {"id": A_VOL, "name": "Объем памяти", "dictionary_id": 1234, "is_collection": False, "type": "String", "group_name": "Технические"},
+            {"id": A_MODEL, "name": "Название модели (для объединения в одну карточку)", "dictionary_id": 0, "is_collection": False, "type": "String", "group_name": ""},
             {"id": A_SPEED, "name": "Скорость чтения, Мб/с", "dictionary_id": 0, "is_collection": False, "type": "Decimal", "group_name": "Технические"},
             {"id": A_COLOR, "name": "Цвет товара", "dictionary_id": 1495, "is_collection": True, "type": "String", "group_name": ""}]}
 

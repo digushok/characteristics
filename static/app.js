@@ -129,7 +129,12 @@ async function loadView(refresh) {
   if (!key || !attr_id) { VIEW = null; $("#viewCard").classList.add("hidden"); $("#bar").classList.add("hidden"); return; }
   try {
     $("#viewSub").textContent = "Загружаю…";
+    // ручные изменения помним по значению: после перезагрузки номера вариантов могут сдвинуться
+    const keep = VIEW && VIEW.attr.id === attr_id ? Object.fromEntries(Object.entries(CH).map(([p, i]) => [p, opt(i) && opt(i).k])) : {};
     VIEW = await api("/api/category/view", { key, attr_id, refresh: !!refresh });
+    const ix = new Map(VIEW.options.map((o, i) => [o.k, i]));
+    CH = {};
+    for (const [p, k] of Object.entries(keep)) if (ix.has(k)) CH[p] = ix.get(k);
     // ручные изменения, которые уже совпали с текущим значением, не нужны
     for (const pid of Object.keys(CH)) { const r = rowBy(pid); if (!r || !isChange(r)) delete CH[pid]; }
     $("#viewCard").classList.remove("hidden"); $("#bar").classList.toggle("hidden", !$("#tab-main") || $("#tab-main").classList.contains("hidden"));
@@ -138,6 +143,7 @@ async function loadView(refresh) {
 }
 
 /* ---------------- расчёты ---------------- */
+const isText = () => !!VIEW && VIEW.mode === "text";   // текстовая характеристика («Название модели»): выбор из списка или своё
 const rowBy = (pid) => VIEW.rows.find((r) => String(r.pid) === String(pid));
 const opt = (i) => VIEW.options[i];
 function finalOf(r) {           // значение после применения
@@ -151,6 +157,7 @@ function isChange(r) {
 }
 function usage() {               // ключ значения → товары, у которых оно будет
   const m = new Map();
+  if (isText()) return m;        // у текстовой повторы — норма, не проверяем
   for (const r of VIEW.rows) { const f = finalOf(r); if (!f.k) continue; if (!m.has(f.k)) m.set(f.k, []); m.get(f.k).push(r); }
   return m;
 }
@@ -168,10 +175,15 @@ function renderView() {
   const nb = v.batches.length;
   const nreal = v.batches.filter((b) => !b.none).length;
   const st = v.stat;
-  $("#viewSub").innerHTML = esc(`«${v.attr.name}» · ${v.attr.dictionary_id ? `значений в справочнике: ${fmt(v.dict_size)}` : "свободный ввод"} · партий: ${nreal}`)
+  const text = isText();
+  $("#autoBtn").classList.toggle("hidden", text);
+  $("#onlyChTxt").textContent = text ? "Только изменения" : "Только изменения и повторы";
+  $$("#selBar .vol-only").forEach((x) => x.classList.toggle("hidden", text));
+  $$("#selBar .text-only").forEach((x) => x.classList.toggle("hidden", !text));
+  $("#viewSub").innerHTML = esc(`«${v.attr.name}» · ${text ? `своё значение или из ${fmt(v.dict_size)} уже есть в магазине, повторы не проверяются` : v.attr.dictionary_id ? `значений в справочнике: ${fmt(v.dict_size)}` : "свободный ввод"} · партий: ${nreal}`)
     + (st ? (st.error ? ` · <span class="err-text">партии не загружены: ${esc(st.error)}</span>` : ` · партии из «Статистики Ozon» (${esc(st.shop_name)})`) : " · партии по дате создания (демо)");
-  $("#moveBulk").classList.toggle("hidden", !!st);
-  let html = `<thead><tr><th class="ck"><input type="checkbox" id="ckAll"></th><th>Товар</th><th style="width:90px">Объём</th><th style="width:110px">Сейчас</th><th style="width:240px">Станет</th><th style="width:220px">Статус</th></tr></thead>`;
+  $("#moveBulk").classList.toggle("hidden", !!st || text);
+  let html = `<thead><tr><th class="ck"><input type="checkbox" id="ckAll"></th><th>Товар</th><th style="width:90px">Объём</th><th style="width:110px">Сейчас</th><th style="width:${text ? 300 : 240}px">Станет</th><th style="width:220px">Статус</th></tr></thead>`;
   const byBatch = new Map(v.batches.map((b) => [b.id, []]));
   for (const r of v.rows) { if (!byBatch.has(r.batch)) byBatch.set(r.batch, []); byBatch.get(r.batch).push(r); }
   let shown = 0;
@@ -179,13 +191,13 @@ function renderView() {
     if (b.hidden) return;              // скрытая партия — не показываем (её значения всё равно заняты)
     const rows = byBatch.get(b.id).filter((r) => {
       if (q && !`${r.name} ${r.sku} ${r.offer_id} ${r.pid}`.toLowerCase().includes(q)) return false;
-      if (only && !isChange(r) && (use.get(finalOf(r).k) || []).length < 2) return false;
+      if (only && !isChange(r) && (text || (use.get(finalOf(r).k) || []).length < 2)) return false;
       return true;
     });
     if (!rows.length) return;
     shown += rows.length;
     const allSel = rows.every((r) => SEL.has(r.pid));
-    html += `<tbody><tr class="bh"><td class="ck"><input type="checkbox" data-bsel="${esc(b.id)}" ${allSel ? "checked" : ""}></td><td colspan="5">${b.none ? `Без партии<span class="muted">нет в «Статистике Ozon» — не меняются, пока она их не соберёт · ${b.count} шт</span>` : `Партия ${b.n}${b.name ? ` · ${esc(b.name)}` : ""}<span class="muted">${b.from === b.date ? b.date : b.from + " – " + b.date} · ${b.count} шт</span>${bi === 0 && !b.none ? '<span class="tag">самая свежая</span>' : ""}${b.manual ? '<span class="chip plain">своя</span>' : ""}<span class="vols">${esc(b.vols.join(" · "))}</span>`}<button class="btn ghost sm bhide" data-bhide="${esc(b.id)}" title="Убрать партию с этой страницы: её товары не меняются, а их значения считаются занятыми">Скрыть партию</button></td></tr>`;
+    html += `<tbody><tr class="bh"><td class="ck"><input type="checkbox" data-bsel="${esc(b.id)}" ${allSel ? "checked" : ""}></td><td colspan="5">${b.none ? `Без партии<span class="muted">${text ? "нет в «Статистике Ozon»" : "нет в «Статистике Ozon» — не меняются, пока она их не соберёт"} · ${b.count} шт</span>` : `Партия ${b.n}${b.name ? ` · ${esc(b.name)}` : ""}<span class="muted">${b.from === b.date ? b.date : b.from + " – " + b.date} · ${b.count} шт</span>${bi === 0 && !b.none ? '<span class="tag">самая свежая</span>' : ""}${b.manual ? '<span class="chip plain">своя</span>' : ""}<span class="vols">${esc(b.vols.join(" · "))}</span>`}<button class="btn ghost sm bhide" data-bhide="${esc(b.id)}" title="Убрать партию с этой страницы: её товары не меняются, а их значения считаются занятыми">Скрыть партию</button></td></tr>`;
     for (const r of rows) html += rowHtml(r, use);
     html += `</tbody>`;
   });
@@ -198,6 +210,7 @@ function renderView() {
 function rowHtml(r, use) {
   const f = finalOf(r), ch = isChange(r), who = (use.get(f.k) || []).filter((x) => x.pid !== r.pid);
   const dup = who.length > 0;
+  if (isText()) return rowHtmlText(r, ch);
   let st;
   if (r.never) st = '<span class="chip">не трогать</span>';
   else if (r.nobatch) st = '<span class="chip plain">нет в «Статистике»</span>';
@@ -227,11 +240,27 @@ function rowHtml(r, use) {
     <td class="nw" data-l="Станет">${sel}</td>
     <td class="st" data-l="Статус">${st}</td></tr>`;
 }
+function rowHtmlText(r, ch) {
+  const f = finalOf(r);
+  const st = r.never ? '<span class="chip">не трогать</span>' : ch ? '<span class="chip run">изменится</span>'
+    : !f.t ? '<span class="chip warn">пусто</span>' : '<span class="chip ok">без изменений</span>';
+  const sel = r.edit
+    ? `<button type="button" class="pickf ${ch ? "chg" : ""} ${f.t ? "" : "empty"}" data-pick="${r.pid}"><span>${esc(f.t || "выбрать или вписать…")}</span><i>▾</i></button>`
+    : `<span class="muted small">—</span>`;
+  return `<tr data-pid="${r.pid}" class="${r.never ? "never" : ""} ${SEL.has(r.pid) ? "sel" : ""}">
+    <td class="ck"><input type="checkbox" data-sel="${r.pid}" ${SEL.has(r.pid) ? "checked" : ""}></td>
+    <td class="nm"><div class="pname" title="${esc(r.name)}">${esc(r.name)}</div><div class="ids">SKU ${esc(r.sku || "—")} · ${esc(r.offer_id)} · создан ${esc(dt(r.created_at))}</div></td>
+    <td class="vol" data-l="Объём">${r.actual ? esc(r.actual.t) : ""}</td>
+    <td class="cur cur-t" data-l="Сейчас">${esc(r.cur.t || "—")}</td>
+    <td class="nw" data-l="Станет">${sel}</td>
+    <td class="st" data-l="Статус">${st}</td></tr>`;
+}
 function renderSummary(use) {
   use = use || usage();
   const rows = VIEW.rows.filter((r) => !r.hidden);
   $("#kCh").textContent = rows.filter(isChange).length;
-  $("#kDup").textContent = rows.filter((r) => (use.get(finalOf(r).k) || []).length > 1).length;
+  $("#kDupL").textContent = isText() ? "пустых" : "повторов";
+  $("#kDup").textContent = isText() ? rows.filter((r) => !finalOf(r).t).length : rows.filter((r) => (use.get(finalOf(r).k) || []).length > 1).length;
   $("#kNever").textContent = rows.filter((r) => r.never).length;
   $("#kTotal").textContent = rows.length;
   $("#applyBtn").disabled = !rows.some(isChange);
@@ -256,6 +285,11 @@ $("#vt").addEventListener("change", (e) => {
   }
 });
 $("#vt").addEventListener("click", async (e) => {
+  const pk = e.target.closest("[data-pick]");
+  if (pk) {
+    const r = rowBy(pk.dataset.pick);
+    return openPicker(pk, { row: r, onPick: (i) => { if (i === null) delete CH[r.pid]; else CH[r.pid] = i; if (!isChange(r)) delete CH[r.pid]; renderView(); } });
+  }
   const b = e.target.closest("[data-bhide],[data-bshow]"); if (!b) return;
   const on = !!b.dataset.bhide, batch = b.dataset.bhide || b.dataset.bshow;
   try {
@@ -304,7 +338,15 @@ $("#selBar").addEventListener("click", async (e) => {
     return;
   }
   if (act === "move") return moveBatch(rows);
-  const editable = rows.filter((r) => !r.never && r.cands.length);
+  const editable = rows.filter((r) => r.edit);
+  if (act === "tset") {
+    if (!editable.length) return toast("Среди выбранных нет товаров, которые можно менять", true);
+    return openPicker(b, { count: editable.length, onPick: (i) => {
+      for (const r of editable) { if (i === null) delete CH[r.pid]; else CH[r.pid] = i; if (!isChange(r)) delete CH[r.pid]; }
+      renderView();
+      if (i !== null) toast(`«${opt(i).t}» — для ${editable.length} товаров. Проверьте и нажмите «Проверить и применить»`);
+    } });
+  }
   let miss = 0;
   if (act === "keep") editable.forEach((r) => delete CH[r.pid]);
   else if (act === "exact") editable.forEach((r) => { const c = r.cands.find((c) => c[1] === 0); c ? (CH[r.pid] = c[0]) : miss++; });
@@ -349,7 +391,8 @@ $("#applyBtn").onclick = async () => {
   const html = `<h3>Проверка перед записью</h3>
     <p>Категория: <b>${esc($("#catSel").selectedOptions[0].textContent.split(" — ")[0])}</b> · характеристика <b>«${esc(VIEW.attr.name)}»</b>${APP.profile.demo ? " · <b>демо-магазин</b>" : ""}</p>
     <p>Изменится товаров: <b>${ch.length}</b>. Названия товаров не меняются. Старые значения сохранятся в журнале — их можно вернуть кнопкой «Откатить».</p>
-    ${dups.length ? `<div class="banner err">После применения останутся повторы у ${dups.length} товаров: ${esc([...new Set(dups.map((r) => finalOf(r).t))].join(", "))}</div>` : `<div class="banner">Повторов в категории не будет.</div>`}
+    ${isText() ? `<div class="banner">Повторы для этой характеристики не проверяются: одинаковое значение у нескольких товаров — это нормально.</div>`
+      : dups.length ? `<div class="banner err">После применения останутся повторы у ${dups.length} товаров: ${esc([...new Set(dups.map((r) => finalOf(r).t))].join(", "))}</div>` : `<div class="banner">Повторов в категории не будет.</div>`}
     <div class="pv"><table class="grid pvt">${rowsHtml}</table></div>`;
   if (!(await modal(html, `Применить (${ch.length})`, { wide: true }))) return;
   const changes = ch.map((r) => { const f = finalOf(r); return { pid: r.pid, t: f.t, id: f.id || 0 }; });
@@ -377,6 +420,113 @@ async function runInModal(title, start) {
     $("#modalNo").onclick = () => { $("#modal").classList.add("hidden"); showTab("journal"); showEntry(res.entry); ok(res); };
   });
 }
+
+/* ---------------- выбор значения текстовой характеристики ---------------- */
+// Список значений, которые уже есть в магазине (и свои добавленные), поиск, «+ Добавить своё».
+// На компьютере — выпадает под полем, на телефоне — окно снизу во весь экран.
+let PK = null;
+function openPicker(anchor, o) {
+  closePicker();
+  PK = { anchor, ...o };
+  const el = $("#picker");
+  const r = o.row;
+  $("#pkTitle").textContent = r ? r.name : `Значение для выбранных: ${o.count} шт`;
+  $("#pkQ").value = "";
+  el.classList.remove("hidden");
+  renderPicker();
+  if (!matchMedia("(max-width: 700px)").matches) $("#pkQ").focus();
+  else setTimeout(() => $("#pkQ").focus(), 50);
+}
+function closePicker() { PK = null; $("#picker").classList.add("hidden"); }
+function placePicker() {
+  const el = $("#picker");
+  if (!PK || matchMedia("(max-width: 700px)").matches) { el.style.left = el.style.top = el.style.width = ""; return; }
+  const a = PK.anchor.getBoundingClientRect(), w = Math.max(a.width, 340);
+  el.style.width = w + "px";
+  el.style.left = Math.max(8, Math.min(a.left, innerWidth - w - 8)) + "px";
+  const below = innerHeight - a.bottom;
+  el.style.top = (below > 330 || below > a.top ? a.bottom + 4 : Math.max(8, a.top - 4 - Math.min(380, el.offsetHeight))) + "px";
+}
+function liveCount() {           // сколько товаров категории будут с каждым значением (с учётом изменений)
+  const m = new Map();
+  for (const r of VIEW.rows) { const k = finalOf(r).k; if (k) m.set(k, (m.get(k) || 0) + 1); }
+  return m;
+}
+function renderPicker() {
+  if (!PK) return;
+  const q = $("#pkQ").value.replace(/\s+/g, " ").trim(), ql = q.toLowerCase();
+  const cnt = liveCount(), r = PK.row;
+  const cur = r ? (CH[r.pid] !== undefined ? opt(CH[r.pid]).k : r.cur.k) : null;
+  const list = VIEW.options.map((o, i) => ({ o, i, n: cnt.get(o.k) || 0 }))
+    .filter((x) => !ql || x.o.t.toLowerCase().includes(ql))
+    .sort((a, b) => b.n - a.n || (b.o.n_all || 0) - (a.o.n_all || 0) || a.o.t.localeCompare(b.o.t, "ru"));
+  const exact = VIEW.options.some((o) => o.t.toLowerCase() === ql);
+  let h = "";
+  // своё новое: сверху, если ничего не нашлось; иначе внизу (Enter выбирает первое найденное)
+  const add = q && !exact ? `<div class="pk-it pk-add" data-add="1"><b>+ Добавить «${esc(q)}»</b><span>новое значение — сразу будет в списке и у других товаров</span></div>` : "";
+  if (!list.length) h += add;
+  if (!q) h += `<div class="pk-it pk-keep ${r && CH[r.pid] === undefined ? "on" : ""}" data-keep="1"><b>${r ? `не менять${r.cur.t ? ` (сейчас ${esc(r.cur.t)})` : " (сейчас пусто)"}` : "не менять — убрать выбор"}</b></div>`;
+  for (const x of list.slice(0, 300)) {
+    const now = r && r.cur.k === x.o.k;
+    const del = x.o.own && !x.n && !(x.o.n_all || 0);
+    h += `<div class="pk-it ${cur === x.o.k ? "on" : ""}" data-i="${x.i}"><b>${esc(x.o.t)}</b><span>${x.n ? `${x.n} шт в категории` : x.o.n_all ? `${x.o.n_all} шт в других категориях` : "своё, пока ни у кого"}${now ? " · сейчас" : ""}</span>${del ? `<button type="button" class="pk-del" data-del="${x.i}" title="Убрать из списка">✕</button>` : ""}</div>`;
+  }
+  if (list.length > 300) h += `<div class="pk-more">ещё ${list.length - 300} — уточните поиск</div>`;
+  if (list.length) h += add;
+  if (!list.length && !q) h += `<div class="pk-more">Значений пока нет — впишите первое в поле выше</div>`;
+  $("#pkList").innerHTML = h;
+  placePicker();
+}
+async function pickerAdd(t) {
+  t = t.replace(/\s+/g, " ").trim();
+  if (!t) return;
+  const low = t.toLowerCase();
+  let i = VIEW.options.findIndex((o) => o.t.toLowerCase() === low);
+  if (i < 0) {
+    try {
+      const r = await api("/api/text/value", { attr_id: VIEW.attr.id, t, on: true });
+      i = VIEW.options.findIndex((o) => o.k === r.k);
+      if (i < 0) { VIEW.options.push({ k: r.k, t: r.t, id: 0, n: 0, n_all: 0, own: true }); i = VIEW.options.length - 1; }
+      VIEW.dict_size = VIEW.options.length;
+    } catch (e) { return toast(e.message, true); }
+  }
+  const p = PK; closePicker(); p.onPick(i);
+}
+$("#pkQ").addEventListener("input", renderPicker);
+$("#pkQ").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") return closePicker();
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  const first = $("#pkList .pk-add, #pkList [data-i]");
+  if (!first) return;
+  if (first.dataset.add) pickerAdd($("#pkQ").value);
+  else { const p = PK; closePicker(); p.onPick(+first.dataset.i); }
+});
+$("#pkList").addEventListener("click", async (e) => {
+  if (!PK) return;
+  const d = e.target.closest("[data-del]");
+  if (d) {
+    e.stopPropagation();
+    const o = opt(+d.dataset.del);
+    try {
+      await api("/api/text/value", { attr_id: VIEW.attr.id, t: o.t, on: false });
+      const k = o.k;
+      VIEW.options.splice(+d.dataset.del, 1);
+      // номера вариантов после удалённого сдвинулись — пересчитать ручные изменения
+      for (const p of Object.keys(CH)) { if (CH[p] > +d.dataset.del) CH[p]--; else if (CH[p] === +d.dataset.del) delete CH[p]; }
+      toast(`«${o.t}» убрано из списка`); renderPicker(); renderView(); void k;
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
+  const it = e.target.closest(".pk-it"); if (!it) return;
+  if (it.dataset.add) return pickerAdd($("#pkQ").value);
+  const p = PK; closePicker();
+  p.onPick(it.dataset.keep ? null : +it.dataset.i);
+});
+$("#pkClose").onclick = closePicker;
+document.addEventListener("mousedown", (e) => { if (PK && !e.target.closest("#picker") && !e.target.closest("[data-pick],[data-bulk=tset]")) closePicker(); });
+window.addEventListener("resize", () => PK && placePicker());
+window.addEventListener("scroll", () => PK && !matchMedia("(max-width: 700px)").matches && placePicker(), true);
 
 /* ---------------- журнал ---------------- */
 const STATUS = { ok: ["ok", "изменено"], failed: ["err", "ошибка"], pending: ["run", "Озон обрабатывает"], skipped: ["", "пропущено"], wait: ["warn", "не отправлено"] };

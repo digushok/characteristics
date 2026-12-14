@@ -261,13 +261,34 @@ def api_apply(b):
     key, attr = str(b.get("key") or ""), _attr(pid, str(b.get("key") or ""), b.get("attr_id"))
     changes = []
     for ch in b.get("changes") or []:
-        t, vid = str(ch.get("t") or "").strip(), int(ch.get("id") or 0)
+        t, vid = E.norm_text(ch.get("t")), int(ch.get("id") or 0)
         if attr["dictionary_id"] and not vid:
             raise OzonError(f"Значение «{t}» не из справочника Озона")
         changes.append({"pid": int(ch["pid"]), "values": [{"dictionary_value_id": vid, "value": t}]})
     if not changes:
         raise OzonError("Нет изменений")
     return {"job": E.start_job("Изменение характеристик", lambda pr: E.apply_changes(pid, key, attr, changes, pr))}
+
+
+def api_text_value(b):
+    """Своё значение текстовой характеристики («Название модели»): добавить в список выбора или убрать.
+    Хранится у магазина по номеру характеристики — общее для всех категорий."""
+    pid = _pid()
+    aid, t = str(int(b.get("attr_id") or 0)), E.norm_text(b.get("t"))
+    if not t:
+        raise OzonError("Пустое значение")
+    if len(t) > 500:
+        raise OzonError("Слишком длинное значение")
+    k = VO.value_key(t)
+
+    def fn(p):
+        tv = p.setdefault("text_values", {})
+        cur = [x for x in tv.get(aid) or [] if VO.value_key(x) != k]
+        if b.get("on", True):
+            cur.append(t)
+        tv[aid] = cur
+    ST.update_profile(pid, fn)
+    return {"k": k, "t": t}
 
 
 # ------------------------------------------------------------------ журнал
@@ -400,6 +421,7 @@ ROUTES = {
     "/api/batch/hide": api_batch_hide,
     "/api/stat/shops": api_stat_shops,
     "/api/apply": api_apply,
+    "/api/text/value": api_text_value,
     "/api/journal": api_journal,
     "/api/journal/get": api_journal_get,
     "/api/journal/rollback": api_journal_rollback,
