@@ -60,6 +60,7 @@ def _norm(p):
     p.setdefault("ozon_data_shop", "") # магазин в той базе; пусто — по Client-Id
     p["settings"] = VO.settings_of(p.get("settings"))
     p.setdefault("never", [])          # SKU / артикулы / ID товаров, которые программа никогда не меняет
+    p.setdefault("menu_attrs", [])     # характеристики в меню «Характеристика» (названия, по порядку); пусто — все
     p.setdefault("cats", {})           # по категории: выбранная характеристика и ручные партии
     return p
 

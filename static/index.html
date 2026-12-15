@@ -88,7 +88,7 @@
   <section id="tab-settings" class="tab hidden">
     <div class="settings">
       <div class="card">
-        <div class="card-h"><div><h2>Магазин</h2><p class="sub">Ключ берётся в кабинете Ozon: Настройки → Seller API. Нужны роли «Product» и «Description Category»</p></div></div>
+        <div class="card-h"><div><h2>Магазин</h2><p class="sub">Ключ берётся в кабинете Ozon: Настройки → Seller API. Нужны роли «Product» и «Description Category», для цен — «Prices»</p></div></div>
         <div class="form2">
           <label class="fld">Название<input id="sName"></label>
           <label class="fld">Client-Id<input id="sClient" autocomplete="off"></label>
@@ -123,6 +123,13 @@
         <div class="fld" style="margin-top:16px">Не трогать никогда — SKU, артикулы или ID товаров через пробел, запятую или с новой строки
           <textarea id="sNever" rows="3" placeholder="например: 1300000123 1300000456 MSD-KIN-32G"></textarea></div>
         <div class="row"><button class="btn primary" id="vSave">Сохранить</button><span id="vMsg" class="muted"></span></div>
+      </div>
+
+      <div class="card">
+        <div class="card-h"><div><h2>Меню «Характеристика»</h2><p class="sub">Какие характеристики предлагать в меню над товарами и в каком порядке. Остальные — по пункту «все характеристики» в конце меню. Список общий для всех категорий магазина: сравнивается название</p></div></div>
+        <div id="menuList" class="units"></div>
+        <div class="row tight"><input id="menuAdd" list="menuNames" placeholder="название, например: Объем памяти" autocomplete="off" style="flex:1;min-width:200px"><datalist id="menuNames"></datalist><button class="btn soft" id="menuAddBtn">Добавить</button></div>
+        <div class="row"><button class="btn primary" id="menuSave">Сохранить</button><span id="menuMsg" class="muted"></span></div>
       </div>
 
       <div class="card">

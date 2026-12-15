@@ -166,13 +166,22 @@ def load_catalog(pid, progress=None):
     c = make_client(profile)
     with part(progress, 0.0, 0.6):          # характеристики — самое долгое: страницы по 1000 товаров
         prods = read_attributes(c, progress=progress)
-    with part(progress, 0.6, 0.93):
+    with part(progress, 0.6, 0.88):
         info = read_info(c, [p["id"] for p in prods], progress=progress)
+    prices = {}
+    try:
+        with part(progress, 0.88, 0.95):
+            prices = read_prices(c, [p["id"] for p in prods], progress=progress)
+    except OzonError as e:
+        if progress:
+            progress(f"Цены не получены ({e}) — нужна роль ключа «Prices» (или «Product»)")
     for p in prods:
         i = info.get(p["id"]) or {}
         p["created_at"] = i.get("created_at") or ""
         p["sku"] = p["sku"] or i.get("sku") or ""
         p["archived"] = i.get("archived", False)
+        if p["id"] in prices:
+            _put_prices(p, prices[p["id"]])
     names = {}
     try:
         if progress:
@@ -214,7 +223,125 @@ def _split(key):
     return int(a), int(b)
 
 
+# ------------------------------------------------------------------ цены (1.11.0)
+# «Предельная цена» (price: выше неё Озон цену покупателю не поднимет) и «Себестоимость» (net_price) — пункты
+# меню наравне с характеристиками. Номера отрицательные, чтобы не совпасть с характеристиками Озона.
+# Значение хранится в снимке товаров как характеристика: p["attrs"]["-1"] = [{dictionary_value_id: 0, value: "1299"}].
+PRICE_ATTRS = [
+    {"id": -1, "name": "Предельная цена", "field": "price", "kind": "price", "dictionary_id": 0,
+     "is_collection": False, "type": "Decimal", "group": "Цены", "required": False},
+    {"id": -2, "name": "Себестоимость", "field": "net_price", "kind": "price", "dictionary_id": 0,
+     "is_collection": False, "type": "Decimal", "group": "Цены", "required": False},
+]
+PRICE_BY_ID = {a["id"]: a for a in PRICE_ATTRS}
+PRICE_CHUNK = 1000              # товаров в одном /v1/product/import/prices
+PRICE_FIELDS = ("price", "old_price", "min_price", "net_price")
+
+
+def is_price(attr):
+    return bool(attr) and attr.get("id") in PRICE_BY_ID
+
+
+def price_text(v):
+    """Число цены → текст без лишних нулей: 1299.0 → «1299», 1299.5 → «1299.5»; 0, пусто, мусор → ""."""
+    try:
+        x = float(str(v).replace(" ", "").replace("\u00a0", "").replace(",", "."))
+    except (TypeError, ValueError):
+        return ""
+    if x <= 0 or x != x:
+        return ""
+    x = round(x, 2)
+    return str(int(x)) if x == int(x) else f"{x:.2f}".rstrip("0")
+
+
+def read_prices(client, ids, progress=None):
+    """Цены товаров: /v5/product/info/prices по 1000 → {product_id: {price, old_price, min_price, net_price}} (текстом)."""
+    out = {}
+    ids = [str(x) for x in ids]
+    for i in range(0, len(ids), 1000):
+        cursor = ""
+        while True:
+            body = {"filter": {"product_id": ids[i:i + 1000], "visibility": "ALL"}, "limit": 1000}
+            if cursor:
+                body["cursor"] = cursor
+            js = client.post("/v5/product/info/prices", body)
+            items = _items(js)
+            for it in items:
+                pr = it.get("price") if isinstance(it.get("price"), dict) else it
+                out[int(it.get("product_id") or it.get("id") or 0)] = {f: price_text(pr.get(f)) for f in PRICE_FIELDS}
+            nxt = js.get("cursor") if isinstance(js, dict) else ""
+            if not items or not nxt or nxt == cursor:
+                break
+            cursor = nxt
+        tick(progress, f"Цены: {min(i + 1000, len(ids))} из {len(ids)}", min(i + 1000, len(ids)), len(ids))
+    return out
+
+
+def _put_prices(p, pr):
+    p["prices"] = pr
+    for a in PRICE_ATTRS:
+        t = pr.get(a["field"]) or ""
+        p["attrs"][str(a["id"])] = [{"dictionary_value_id": 0, "value": t}] if t else []
+
+
+def check_prices(pid, attr, changes):
+    """changes: [{pid, values}] → ошибки. Число больше нуля; предельная цена ниже зачёркнутой (old_price)."""
+    by = {p["id"]: p for p in catalog(pid)["products"]}
+    errs = []
+    for ch in changes:
+        p = by.get(int(ch["pid"]))
+        if not p:
+            continue
+        raw = _cur_text(ch["values"])
+        t = price_text(raw)
+        if raw and not t:
+            errs.append(f"{p['offer_id']}: «{raw}» — не цена (нужно число больше нуля)")
+        elif attr["field"] == "price" and not t:
+            errs.append(f"{p['offer_id']}: предельная цена не может быть пустой")
+        elif attr["field"] == "price":
+            old = float((p.get("prices") or {}).get("old_price") or 0)
+            if old and float(t) >= old:
+                errs.append(f"{p['offer_id']}: {t} ₽ не ниже зачёркнутой цены {price_text(old)} ₽ — Озон не примет")
+    return errs
+
+
+def _send_prices(client, field, items, progress):
+    """items: [{offer_id, value}] → {offer_id: (status, error)}. Ответ Озона: result[{offer_id, updated, errors}]."""
+    res = {}
+    for i in range(0, len(items), PRICE_CHUNK):
+        part = items[i:i + PRICE_CHUNK]
+        js = client.post("/v1/product/import/prices", {"prices": [
+            {"offer_id": it["offer_id"], field: it["value"] or "0", "currency_code": "RUB"} for it in part]})
+        got = {str(x.get("offer_id") or ""): x for x in _items(js) if isinstance(x, dict)}
+        for it in part:
+            x = got.get(it["offer_id"])
+            if x is None:
+                res[it["offer_id"]] = ("pending", "нет в ответе Озона — нажмите «Сверить с Озоном»")
+                continue
+            err = _err_text(x.get("errors"))
+            res[it["offer_id"]] = ("ok", "") if x.get("updated") and not err else ("failed", err or "Озон не обновил цену")
+        tick(progress, f"Цены: отправлено {min(i + PRICE_CHUNK, len(items))} из {len(items)}",
+             min(i + PRICE_CHUNK, len(items)), len(items))
+    return res
+
+
+def _patch_prices(pid, field, value_by_pid):
+    with ST._LOCK:
+        cat = catalog(pid)
+        for p in cat["products"]:
+            if p["id"] in value_by_pid:
+                pr = dict(p.get("prices") or {})
+                pr[field] = price_text(value_by_pid[p["id"]])
+                _put_prices(p, pr)
+        ST.save(pid, "catalog.json", cat)
+
+
 def attributes(pid, key, refresh=False):
+    """Характеристики категории и в конце — цены («Предельная цена», «Себестоимость»)."""
+    return _ozon_attributes(pid, key, refresh) + [dict(a) for a in PRICE_ATTRS]
+
+
+def _ozon_attributes(pid, key, refresh=False):
     name = f"attrs_{key.replace(':', '_')}.json"
     cached = ST.load(pid, name)
     if cached and not refresh:
@@ -227,6 +354,38 @@ def attributes(pid, key, refresh=False):
             "group": a.get("group_name") or "", "required": bool(a.get("is_required"))} for a in _items(js)]
     ST.save(pid, name, out)
     return out
+
+
+def known_attr_names(pid):
+    """Названия характеристик всех уже загруженных категорий магазина (для настройки меню), по алфавиту."""
+    d = ST.shop_dir(pid)
+    names = set()
+    if os.path.isdir(d):
+        for f in os.listdir(d):
+            if f.startswith("attrs_") and f.endswith(".json"):
+                for a in ST.load(pid, f) or []:
+                    if a.get("name"):
+                        names.add(norm_text(a["name"]))
+    names.update(a["name"] for a in PRICE_ATTRS)
+    return sorted(names, key=str.lower)
+
+
+def menu_order(attrs, menu):
+    """Характеристики для меню: из списка настроек (по его порядку, сравнение без учёта регистра и «ё») и остальные.
+    Возвращает (в меню, остальные); пустой список настроек — все в меню."""
+    if not menu:
+        return list(attrs), []
+    key = lambda t: norm_text(t).lower().replace("ё", "е")
+    pos = {key(n): i for i, n in enumerate(menu)}
+
+    def at(a):
+        """Место в списке: точное название или без пояснения в скобках («Название модели (для объединения…)»)."""
+        n = key(a["name"])
+        return pos.get(n, pos.get(n.split(" (")[0]))
+
+    top = sorted((a for a in attrs if at(a) is not None), key=at)
+    ids = {a["id"] for a in top}
+    return top, [a for a in attrs if a["id"] not in ids]
 
 
 def guess_attribute(attrs):
@@ -364,7 +523,17 @@ def category_view(pid, key, attr_id, refresh_dict=False):
         options.append({"k": k, "t": text, "id": vid, "vol": vol})
         return okeys[k]
 
-    text = is_text(attr)
+    price = is_price(attr)
+    if price and refresh_dict and prods:         # «↻» у цен — перечитать цены категории из Озона
+        got = read_prices(make_client(profile), [p["id"] for p in prods])
+        with ST._LOCK:
+            cat = catalog(pid)
+            for p in cat["products"]:
+                if p["id"] in got:
+                    _put_prices(p, got[p["id"]])
+            ST.save(pid, "catalog.json", cat)
+        prods = [p for p in cat["products"] if cat_key(p) == key]
+    text = is_text(attr) or price          # цены — как текстовая: своё число или из уже встречающихся
     ratings, rinfo = (model_ratings(pid, attr) if is_model(attr) else ({}, None))
     if text:
         for o in text_options(pid, key, attr):
@@ -457,7 +626,8 @@ def category_view(pid, key, attr_id, refresh_dict=False):
     # внутри партии: сверху самый большой объём, внизу самый маленький (без объёма — в самом низу)
     out_rows.sort(key=lambda r: (border.get(r["batch"], 999), -VO.size(VO.parse(r["actual"]["t"])) if r["actual"] else 1, r["pid"]))
     return {
-        "key": key, "attr": attr, "settings": s, "mode": "text" if text else "vol",
+        "key": key, "attr": attr, "settings": s, "mode": "text" if text else "vol", "price": price,
+        "prices_loaded": (not price) or any("prices" in p for p in prods),
         "options": [{k: o[k] for k in ("k", "t", "id", "n", "n_all", "own", "r", "rn", "rk", "rm") if k in o} for o in options],
         "rating": rinfo,
         "rows": out_rows, "batches": batches, "plan": {str(k): v for k, v in plan.items()},
@@ -724,6 +894,16 @@ def apply_changes(pid, key, attr, changes, progress, kind="apply", rollback_of=N
     if attr["id"] == OFFER:
         return change_offers(pid, key, [{"pid": c["pid"], "new": _cur_text(c["values"])} for c in changes], progress,
                              kind, rollback_of)
+    price = attr["id"] in PRICE_BY_ID
+    if price:
+        attr = PRICE_BY_ID[attr["id"]]
+        for ch in changes:
+            t = price_text(_cur_text(ch["values"]))
+            ch["values"] = [{"dictionary_value_id": 0, "value": t}] if t else []
+        if kind != "rollback":
+            errs = check_prices(pid, attr, changes)
+            if errs:
+                raise OzonError("Цены не подходят: " + "; ".join(errs[:5]) + (f" и ещё {len(errs) - 5}" if len(errs) > 5 else ""))
     profile = ST.get_profile(pid)
     cat = catalog(pid)
     by = {p["id"]: p for p in cat["products"]}
@@ -741,8 +921,10 @@ def apply_changes(pid, key, attr, changes, progress, kind="apply", rollback_of=N
               "old": old, "new": ch["values"], "status": "wait", "error": ""}
         if is_never(p, never) and kind != "rollback":
             it.update(status="skipped", error="товар в списке «Не трогать»")
-        elif not ch["values"]:
+        elif not ch["values"] and not (price and attr["field"] == "net_price"):
             it.update(status="skipped", error="пустое значение Озон не примет — пропущено")
+        elif price and _cur_text(old) == _cur_text(ch["values"]):
+            it.update(status="skipped", error="цена уже такая")
         else:
             send.append(it)
         entry["items"].append(it)
@@ -751,7 +933,11 @@ def apply_changes(pid, key, attr, changes, progress, kind="apply", rollback_of=N
         raise OzonError("Нечего менять")
     progress(f"Меняю «{attr['name']}» у {len(send)} товаров…")
     try:
-        res = _send(make_client(profile), attr["id"], [{"offer_id": it["offer_id"], "values": it["new"]} for it in send], progress)
+        if price:
+            res = _send_prices(make_client(profile), attr["field"],
+                               [{"offer_id": it["offer_id"], "value": _cur_text(it["new"])} for it in send], progress)
+        else:
+            res = _send(make_client(profile), attr["id"], [{"offer_id": it["offer_id"], "values": it["new"]} for it in send], progress)
     except OzonError as e:
         for it in send:
             it.update(status="failed", error=str(e))
@@ -763,7 +949,10 @@ def apply_changes(pid, key, attr, changes, progress, kind="apply", rollback_of=N
         it.update(status=st, error=err)
         if st == "ok":
             done[it["pid"]] = it["new"]
-    _patch_catalog(pid, attr["id"], done)
+    if price:
+        _patch_prices(pid, attr["field"], {k: _cur_text(v) for k, v in done.items()})
+    else:
+        _patch_catalog(pid, attr["id"], done)
     ST.save_entry(pid, entry)
     ok = sum(1 for it in send if it["status"] == "ok")
     progress(f"Готово: изменено {ok} из {len(send)}")
@@ -791,7 +980,14 @@ def verify(pid, eid, progress):
     ids = [it["pid"] for it in e["items"]]
     now = {}
     offer = e["attr_id"] == OFFER
-    for i in range(0, len(ids), 1000):
+    pa = PRICE_BY_ID.get(e["attr_id"])
+    if pa:
+        tick(progress, f"Читаю цены из Озона: {len(ids)} товаров", 0, len(ids))
+        prices = read_prices(c, ids)
+        for x, pr in prices.items():
+            t = pr.get(pa["field"]) or ""
+            now[x] = [{"dictionary_value_id": 0, "value": t}] if t else []
+    for i in range(0, len(ids) if not pa else 0, 1000):
         tick(progress, f"Читаю товары из Озона: {i} из {len(ids)}", i, len(ids))
         for p in read_attributes(c, {"product_id": [str(x) for x in ids[i:i + 1000]], "visibility": "ALL"}):
             now[p["id"]] = ([{"dictionary_value_id": 0, "value": p["offer_id"]}] if offer
@@ -812,6 +1008,8 @@ def verify(pid, eid, progress):
     ST.save_entry(pid, e)
     if offer:
         _patch_offers(pid, {k: _cur_text(v) for k, v in now.items()})
+    elif pa:
+        _patch_prices(pid, pa["field"], {k: _cur_text(v) for k, v in now.items()})
     else:
         _patch_catalog(pid, e["attr_id"], now)
     progress(f"Совпадает с Озоном: {same} из {len(e['items'])}")
