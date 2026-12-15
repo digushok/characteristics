@@ -118,11 +118,19 @@ def api_settings_save(b):
                 except (TypeError, ValueError):
                     pass
         p["settings"] = VO.settings_of(cur)
+        if isinstance(b.get("menu_attrs"), list):
+            seen, menu = set(), []
+            for n in b["menu_attrs"]:
+                n = E.norm_text(n)
+                if n and n.lower() not in seen:
+                    seen.add(n.lower())
+                    menu.append(n)
+            p["menu_attrs"] = menu
         if "never" in b:
             codes = re.split(r"[\s,;]+", str(b["never"]))
             p["never"] = sorted({c.strip() for c in codes if c.strip()})
     p = ST.update_profile(_pid(), fn)
-    return {"settings": p["settings"], "never": p["never"]}
+    return {"settings": p["settings"], "never": p["never"], "menu_attrs": p["menu_attrs"]}
 
 
 def api_never(b):
@@ -181,7 +189,14 @@ def api_category_attrs(b):
     attrs = E.attributes(pid, key, refresh=bool(b.get("refresh")))
     chosen = (ST.get_profile(pid)["cats"].get(key) or {}).get("attr_id") or E.guess_attribute(attrs)
     model = next((a["id"] for a in attrs if E.is_model(a)), None)
-    return {"attrs": attrs, "chosen": chosen, "vol_id": E.guess_attribute(attrs), "model_id": model}
+    top, rest = E.menu_order(attrs, ST.get_profile(pid).get("menu_attrs"))
+    return {"attrs": top + rest, "menu": [a["id"] for a in top], "chosen": chosen,
+            "vol_id": E.guess_attribute(attrs), "model_id": model}
+
+
+def api_attr_names(_):
+    """Названия характеристик загруженных категорий — подсказки для списка меню в «Настройках»."""
+    return {"names": E.known_attr_names(_pid())}
 
 
 def api_category_view(b):
@@ -331,6 +346,11 @@ def api_text_value(b):
     aid, t = str(int(b.get("attr_id") or 0)), E.norm_text(b.get("t"))
     if not t:
         raise OzonError("Пустое значение")
+    if int(aid) in E.PRICE_BY_ID:
+        n = E.price_text(t.replace("₽", "").replace("р", ""))
+        if not n:
+            raise OzonError(f"«{t}» — не цена: впишите число больше нуля, например 1299")
+        t = n
     if len(t) > 500:
         raise OzonError("Слишком длинное значение")
     k = VO.value_key(t)
@@ -471,6 +491,7 @@ ROUTES = {
     "/api/catalog/load": api_catalog_load,
     "/api/category/attrs": api_category_attrs,
     "/api/category/view": api_category_view,
+    "/api/attr_names": api_attr_names,
     "/api/batch/move": api_batch_move,
     "/api/batch/hide": api_batch_hide,
     "/api/stat/shops": api_stat_shops,

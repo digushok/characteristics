@@ -131,12 +131,28 @@ async function loadAttrs(refresh) {
   try {
     const r = await api("/api/category/attrs", { key, refresh: !!refresh });
     APP.volId = r.vol_id || null; APP.modelId = r.model_id || null;
-    $("#attrSel").innerHTML = `<option value="">— выберите —</option>` + r.attrs.map((a) => `<option value="${a.id}" ${a.id === r.chosen ? "selected" : ""}>${esc(a.name)}${a.dictionary_id ? "" : " (свободный ввод)"}</option>`).join("");
+    ATTRS = r; ATTRS_ALL = false;
+    renderAttrSel(r.chosen);
     if (r.chosen) await loadView();
   } catch (e) { toast(e.message, true); $("#attrSel").innerHTML = `<option value="">${esc(e.message)}</option>`; }
 }
 $("#catSel").onchange = () => { CH = {}; SEL.clear(); loadAttrs(); };
-$("#attrSel").onchange = () => { CH = {}; SEL.clear(); loadView(); };
+let ATTRS = null, ATTRS_ALL = false;
+// Меню «Характеристика»: сначала список из «Настроек» (по его порядку), остальные — по пункту «все характеристики»
+function renderAttrSel(chosen) {
+  const r = ATTRS; if (!r) return;
+  const menu = new Set(r.menu || []);
+  const all = ATTRS_ALL || !r.menu || !r.menu.length || r.menu.length === r.attrs.length;
+  const show = r.attrs.filter((a) => all || menu.has(a.id) || a.id === chosen);
+  const o = (a) => `<option value="${a.id}" ${a.id === chosen ? "selected" : ""}>${esc(a.name)}${a.kind === "price" ? "" : a.dictionary_id ? "" : " (свободный ввод)"}</option>`;
+  const rest = r.attrs.length - show.length;
+  $("#attrSel").innerHTML = `<option value="">— выберите —</option>` + show.map(o).join("")
+    + (rest > 0 ? `<option value="__all">— все характеристики (ещё ${rest}) —</option>` : "");
+}
+$("#attrSel").onchange = () => {
+  if ($("#attrSel").value === "__all") { ATTRS_ALL = true; renderAttrSel(VIEW ? VIEW.attr.id : null); return; }
+  CH = {}; SEL.clear(); loadView();
+};
 $("#dictBtn").onclick = () => loadView(true);
 
 async function loadView(refresh) {
@@ -152,6 +168,7 @@ async function loadView(refresh) {
     for (const [p, k] of Object.entries(keep)) if (ix.has(k)) CH[p] = ix.get(k);
     // ручные изменения, которые уже совпали с текущим значением, не нужны
     for (const pid of Object.keys(CH)) { const r = rowBy(pid); if (!r || !isChange(r)) delete CH[pid]; }
+    $("#dictBtn").textContent = VIEW.price ? "↻ Обновить цены" : "↻ Обновить справочник";
     $("#viewCard").classList.remove("hidden"); $("#bar").classList.toggle("hidden", !$("#tab-main") || $("#tab-main").classList.contains("hidden"));
     renderView();
   } catch (e) { toast(e.message, true); $("#viewSub").textContent = e.message; }
@@ -207,8 +224,9 @@ function renderView() {
   $("#onlyChTxt").textContent = text ? "Только изменения" : "Только изменения и повторы";
   $$("#selBar .vol-only").forEach((x) => x.classList.toggle("hidden", text));
   $$("#selBar .text-only").forEach((x) => x.classList.toggle("hidden", !text));
-  $("#viewSub").innerHTML = esc(`«${v.attr.name}» · ${text ? `своё значение или из ${fmt(v.dict_size)} уже есть в магазине, повторы не проверяются` : v.attr.dictionary_id ? `значений в справочнике: ${fmt(v.dict_size)}` : "свободный ввод"} · партий: ${nreal}`)
-    + (v.rating && v.rating.state !== "ok" ? ` · <span class="muted">${esc(v.rating.note)}</span>` : "")
+  $("#viewSub").innerHTML = v.price ? esc(`«${v.attr.name}» · ${v.attr.id === -1 ? "цена без акций: выше неё Озон цену покупателю не поднимет" : "себестоимость товара в кабинете Озона"} · впишите число или выберите из ${fmt(v.dict_size)} уже есть в магазине · партий: ${nreal}`)
+    + (v.prices_loaded ? "" : ` · <span class="err-text">цены ещё не загружены — нажмите «↻ Обновить из Озона»</span>`) : esc(`«${v.attr.name}» · ${text ? `своё значение или из ${fmt(v.dict_size)} уже есть в магазине, повторы не проверяются` : v.attr.dictionary_id ? `значений в справочнике: ${fmt(v.dict_size)}` : "свободный ввод"} · партий: ${nreal}`)
+    + (!v.price && v.rating && v.rating.state !== "ok" ? ` · <span class="muted">${esc(v.rating.note)}</span>` : "")
     + (st ? (st.error ? ` · <span class="err-text">партии не загружены: ${esc(st.error)}</span>` : ` · партии из «Статистики Ozon» (${esc(st.shop_name)})`) : " · партии по дате создания (демо)");
   $("#moveBulk").classList.toggle("hidden", !!st || text);
   let html = `<thead><tr><th class="ck"><input type="checkbox" id="ckAll"></th><th>Товар</th><th style="width:90px">Объём</th><th style="width:110px">Сейчас</th><th style="width:${text ? 300 : 240}px">Станет</th><th style="width:220px">Статус</th></tr></thead>`;
@@ -268,18 +286,19 @@ function rowHtml(r, use) {
     <td class="nw" data-l="Станет">${sel}</td>
     <td class="st" data-l="Статус">${st}</td></tr>`;
 }
+const rub = (t) => VIEW && VIEW.price && t ? `${t} ₽` : t;     // цены — с рублём
 function rowHtmlText(r, ch) {
   const f = finalOf(r);
   const st = r.never ? '<span class="chip">не трогать</span>' : ch ? '<span class="chip run">изменится</span>'
     : !f.t ? '<span class="chip warn">пусто</span>' : '<span class="chip ok">без изменений</span>';
   const sel = r.edit
-    ? `<button type="button" class="pickf ${ch ? "chg" : ""} ${f.t ? "" : "empty"}" data-pick="${r.pid}"><span>${esc(f.t || "выбрать или вписать…")}${f.t ? rateHtml(optByK(VIEW, f.k)) : ""}</span><i>▾</i></button>`
+    ? `<button type="button" class="pickf ${ch ? "chg" : ""} ${f.t ? "" : "empty"}" data-pick="${r.pid}"><span>${esc(rub(f.t) || (VIEW.price ? "вписать цену…" : "выбрать или вписать…"))}${f.t ? rateHtml(optByK(VIEW, f.k)) : ""}</span><i>▾</i></button>`
     : `<span class="muted small">—</span>`;
   return `<tr data-pid="${r.pid}" class="${r.never ? "never" : ""} ${SEL.has(r.pid) ? "sel" : ""}">
     <td class="ck"><input type="checkbox" data-sel="${r.pid}" ${SEL.has(r.pid) ? "checked" : ""}></td>
     <td class="nm"><div class="pname" title="${esc(r.name)}">${esc(r.name)}</div><div class="ids">SKU ${esc(r.sku || "—")} · <span class="offer" data-offer="${r.pid}" title="Изменить артикул">${esc(r.offer_id)} ✎</span> · создан ${esc(dt(r.created_at))}</div></td>
     <td class="vol" data-l="Объём">${r.actual ? esc(r.actual.t) : ""}</td>
-    <td class="cur cur-t" data-l="Сейчас">${esc(r.cur.t || "—")}${r.cur.t ? `<div>${rateHtml(optByK(VIEW, r.cur.k))}</div>` : ""}</td>
+    <td class="cur cur-t" data-l="Сейчас">${esc(rub(r.cur.t) || "—")}${r.cur.t ? `<div>${rateHtml(optByK(VIEW, r.cur.k))}</div>` : ""}</td>
     <td class="nw" data-l="Станет">${sel}</td>
     <td class="st" data-l="Статус">${st}</td></tr>`;
 }
@@ -560,7 +579,8 @@ $("#applyBtn").onclick = async () => {
   const html = `<h3>Проверка перед записью</h3>
     <p>Категория: <b>${esc($("#catSel").selectedOptions[0].textContent.split(" — ")[0])}</b> · характеристика <b>«${esc(VIEW.attr.name)}»</b>${APP.profile.demo ? " · <b>демо-магазин</b>" : ""}</p>
     <p>Изменится товаров: <b>${ch.length}</b>. Названия товаров не меняются. Старые значения сохранятся в журнале — их можно вернуть кнопкой «Откатить».</p>
-    ${isText() ? `<div class="banner">Повторы для этой характеристики не проверяются: одинаковое значение у нескольких товаров — это нормально.</div>`
+    ${VIEW.price ? `<div class="banner">Цена меняется в кабинете Озона сразу${VIEW.attr.id === -1 ? ", она должна быть ниже зачёркнутой — иначе Озон её не примет. Озон разрешает менять цену товара не чаще 10 раз в час" : ""}.</div>`
+      : isText() ? `<div class="banner">Повторы для этой характеристики не проверяются: одинаковое значение у нескольких товаров — это нормально.</div>`
       : dups.length ? `<div class="banner err">После применения останутся повторы у ${dups.length} товаров: ${esc([...new Set(dups.map((r) => finalOf(r).t))].join(", "))}</div>` : `<div class="banner">Повторов в категории не будет.</div>`}
     <div class="pv"><table class="grid pvt">${rowsHtml}</table></div>`;
   if (!(await modal(html, `Применить (${ch.length})`, { wide: true }))) return;
@@ -760,12 +780,43 @@ function renderSettings() {
   $("#sSame").checked = !!s.same_number_first; $("#sErr").value = s.max_error;
   $("#sHours").value = s.batch_hours; $("#sMax").value = s.batch_max;
   $("#sNever").value = (p.never || []).join("\n");
+  MENU = [...(p.menu_attrs || [])]; renderMenu();
+  api("/api/attr_names").then((r) => { $("#menuNames").innerHTML = r.names.map((n) => `<option value="${esc(n)}">`).join(""); }).catch(() => {});
   $("#aboutSub").textContent = `Версия ${APP.version.version} от ${APP.version.date.split("-").reverse().join(".")}`;
   $("#changeLog").innerHTML = APP.version.changes.map(([v, d, items]) => `<div class="ver"><b>${esc(v)}</b><span>${d.split("-").reverse().join(".")}</span><ul>${items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul></div>`).join("");
   $("#dataDir").textContent = APP.data_dir;
   $("#shops").innerHTML = APP.profiles.map((q) => `<div class="shop-row"><b>${esc(q.name)}</b>${q.demo ? '<span class="chip plain">демо</span>' : ""}${q.id === p.id ? '<span class="chip ok">выбран</span>' : ""}
     <div class="acts">${q.id !== p.id ? `<span class="link" data-pick="${esc(q.id)}">Выбрать</span>` : ""}<span class="link" data-del="${esc(q.id)}" style="color:var(--err)">Удалить</span></div></div>`).join("");
 }
+let MENU = [];
+function renderMenu() {
+  $("#menuList").innerHTML = MENU.length ? MENU.map((n, i) => `<div class="unit-r"><span class="n">${i + 1}</span><b>${esc(n)}</b>
+    <div class="ud"><button data-mup="${i}" ${i === 0 ? "disabled" : ""}>▲</button><button data-mdn="${i}" ${i === MENU.length - 1 ? "disabled" : ""}>▼</button><button data-mdel="${i}" title="Убрать">✕</button></div></div>`).join("")
+    : `<div class="muted small">Список пуст — в меню все характеристики категории</div>`;
+}
+$("#menuList").addEventListener("click", (e) => {
+  const d = e.target.dataset;
+  if (d.mup !== undefined) { const i = +d.mup; [MENU[i - 1], MENU[i]] = [MENU[i], MENU[i - 1]]; }
+  else if (d.mdn !== undefined) { const i = +d.mdn; [MENU[i + 1], MENU[i]] = [MENU[i], MENU[i + 1]]; }
+  else if (d.mdel !== undefined) MENU.splice(+d.mdel, 1);
+  else return;
+  renderMenu();
+});
+function menuAdd() {
+  const n = $("#menuAdd").value.replace(/\s+/g, " ").trim();
+  if (!n) return;
+  if (!MENU.some((x) => x.toLowerCase() === n.toLowerCase())) MENU.push(n);
+  $("#menuAdd").value = ""; renderMenu();
+}
+$("#menuAddBtn").onclick = menuAdd;
+$("#menuAdd").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); menuAdd(); } });
+$("#menuSave").onclick = async () => {
+  try {
+    await api("/api/settings/save", { menu_attrs: MENU });
+    $("#menuMsg").textContent = "Сохранено"; setTimeout(() => ($("#menuMsg").textContent = ""), 2500);
+    await loadState(); renderSettings(); if ($("#catSel").value) loadAttrs();
+  } catch (e) { toast(e.message, true); }
+};
 function renderUnits() {
   $("#unitList").innerHTML = UNITS.map((x, i) => `<div class="unit-r ${x.on ? "" : "off"}"><span class="n">${i + 1}</span><b>${x.u}</b>
     <label class="switch"><input type="checkbox" data-uon="${i}" ${x.on ? "checked" : ""}><span class="sw"></span></label>

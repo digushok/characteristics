@@ -466,6 +466,7 @@ body.server #quitBtn, body.server #dOpen { display: none !important; }
 .unit-r .ud button { border: 0; background: #fff; border-radius: 6px; width: 26px; height: 24px; cursor: pointer; color: var(--ink2); }
 .unit-r .ud button:disabled { opacity: .3; cursor: default; }
 .unit-r.off b, .unit-r.off .n { opacity: .4; }
+#menuList .unit-r b { width: auto; flex: 1; font-weight: 600; }
 
 /* проверка перед записью */
 .modal-box.wide { width: min(860px, 94vw); }

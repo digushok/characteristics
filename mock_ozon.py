@@ -6,6 +6,7 @@ import copy
 import json
 import os
 import random
+import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -130,7 +131,8 @@ class MockOzon:
     def h_v1_roles(self, b):
         return 200, {"roles": [
             {"name": "Product", "methods": ["/v4/product/info/attributes", "/v1/product/attributes/update"]},
-            {"name": "Description Category", "methods": ["/v1/description-category/attribute"]}],
+            {"name": "Description Category", "methods": ["/v1/description-category/attribute"]},
+            {"name": "Prices", "methods": ["/v5/product/info/prices", "/v1/product/import/prices"]}],
             "expires_at": "2027-12-31T00:00:00Z"}
 
     def h_v4_product_info_attributes(self, b):
@@ -236,6 +238,50 @@ class MockOzon:
                 byoffer[new] = p
         self._save()
         return 200, {"errors": errors}
+
+    def _price(self, p):
+        """Цены демо-товара: заданы при первом обращении (по объёму в названии), дальше — как записали."""
+        if "price" not in p:
+            m = re.search(r"(\d+)\s*(ГБ|ТБ)", p["name"])
+            gb = (int(m.group(1)) * (1024 if m.group(2) == "ТБ" else 1)) if m else 8
+            base = 290 + gb * 3 if gb < 1024 else 2990 + gb
+            p["price"] = {"price": float(base), "old_price": float(round(base * 1.6, -1)), "min_price": 0.0,
+                          "net_price": float(round(base * 0.45)) if p["id"] % 3 else 0.0}
+        return p["price"]
+
+    def h_v5_product_info_prices(self, b):
+        f = b.get("filter") or {}
+        items = self.state["products"]
+        if f.get("product_id"):
+            ids = {int(x) for x in f["product_id"]}
+            items = [p for p in items if p["id"] in ids]
+        out = [{"product_id": p["id"], "offer_id": p["offer_id"], "price": dict(self._price(p), currency_code="RUB")}
+               for p in items[:int(b.get("limit") or 1000)]]
+        self._save()
+        return 200, {"items": out, "cursor": "", "total_items": len(out)}
+
+    def h_v1_product_import_prices(self, b):
+        byoffer = {p["offer_id"]: p for p in self.state["products"]}
+        res = []
+        for it in b.get("prices") or []:
+            p = byoffer.get(it.get("offer_id"))
+            if not p:
+                res.append({"offer_id": it.get("offer_id"), "updated": False,
+                            "errors": [{"code": "NOT_FOUND", "message": "товар не найден"}]})
+                continue
+            pr = self._price(p)
+            new = dict(pr)
+            for k in ("price", "old_price", "min_price", "net_price"):
+                if k in it:
+                    new[k] = float(it[k])
+            if new["old_price"] and new["price"] >= new["old_price"]:
+                res.append({"offer_id": p["offer_id"], "product_id": p["id"], "updated": False,
+                            "errors": [{"code": "OLD_PRICE_LESS_THAN_PRICE", "message": "зачёркнутая цена должна быть больше цены"}]})
+                continue
+            p["price"] = new
+            res.append({"offer_id": p["offer_id"], "product_id": p["id"], "updated": True, "errors": []})
+        self._save()
+        return 200, {"result": res}
 
     def h_v1_product_import_info(self, b):
         t = self.state["tasks"].get(str(b.get("task_id")))
