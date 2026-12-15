@@ -528,11 +528,19 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _shop_from_cookie(self):
+        """Магазин запроса. Вкладка передаёт свой магазин (заголовок X-Shop, у ссылок — ?shop=): в двух вкладках
+        одного браузера могут быть открыты разные магазины, и изменения уходят в тот, что видно на экране.
+        Нет — выбранный в этом браузере (cookie)."""
         pid = None
         for part in (self.headers.get("Cookie") or "").split(";"):
             k, _, v = part.strip().partition("=")
             if k == COOKIE and re.fullmatch(r"[0-9a-zA-Z_-]{1,40}", v):
                 pid = v
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("shop", [""])[0]
+        for v in (self.headers.get("X-Shop") or "", q):
+            if re.fullmatch(r"[0-9a-zA-Z_-]{1,40}", v):
+                pid = v
+                break
         ST.set_current(pid)
         return pid
 

@@ -119,12 +119,25 @@ def update_profile(pid, fn):
         return p
 
 
+def unique_name(name, taken):
+    """«Демо-магазин», «Демо-магазин 2»…: два магазина с одним названием в списке сверху не различить."""
+    taken = {str(t or "").strip().lower() for t in taken}
+    if name.strip().lower() not in taken:
+        return name
+    n = 2
+    while f"{name} {n}".strip().lower() in taken:
+        n += 1
+    return f"{name} {n}"
+
+
 def new_profile(name, demo=False):
-    p = _norm({"id": uuid.uuid4().hex[:10], "name": name, "demo": bool(demo)})
     with _LOCK:
         d = load_profiles()
         # пустой магазин, созданный при первом запуске, убираем
-        d["profiles"] = [q for q in d["profiles"] if q.get("api_key") or q.get("client_id") or q.get("demo")]
+        d["profiles"] = [q for q in d["profiles"] if q.get("api_key") or q.get("client_id") or q.get("demo")
+                         or q.get("name") != "Мой магазин"]   # магазин, начатый пользователем, не теряется
+        p = _norm({"id": uuid.uuid4().hex[:10], "name": unique_name(name, [q.get("name") for q in d["profiles"]]),
+                   "demo": bool(demo)})
         d["profiles"].append(p)
         d["active"] = p["id"]
         save_profiles(d)

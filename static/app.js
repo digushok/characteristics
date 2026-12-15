@@ -6,7 +6,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (n) => Number(n || 0).toLocaleString("ru-RU");
 
-let APP = { profile: null, profiles: [], catalog: null, server: false };
+let APP = { profile: null, profiles: [], catalog: null, server: false, shop: null };   // shop — магазин этой вкладки (X-Shop)
 let VIEW = null;          // категория: товары, варианты значений, партии, автоподбор
 let CH = {};              // ручные изменения: pid → индекс варианта
 let SEL = new Set();      // выбранные товары
@@ -14,7 +14,9 @@ let jobTimer = null;
 
 /* ---------------- служебное ---------------- */
 async function api(path, body) {
-  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  const headers = { "Content-Type": "application/json" };
+  if (APP.shop) headers["X-Shop"] = APP.shop;       // магазин этой вкладки, а не последний выбранный в браузере
+  const r = await fetch(path, { method: "POST", headers, body: JSON.stringify(body || {}) });
   let js = {};
   try { js = await r.json(); } catch (e) { /* пусто */ }
   if (!r.ok) throw new Error(js.error || `Ошибка ${r.status}`);
@@ -86,7 +88,7 @@ $$(".tabs button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
 /* ---------------- состояние ---------------- */
 async function loadState() {
   const s = await api("/api/state");
-  APP = { ...APP, ...s };
+  APP = { ...APP, ...s, shop: s.profile.id };
   document.body.classList.toggle("server", !!s.server);
   $("#shopSel").innerHTML = s.profiles.map((p) => `<option value="${esc(p.id)}" ${p.id === s.profile.id ? "selected" : ""}>${esc(p.name)}${p.demo ? " (демо)" : ""}</option>`).join("");
   $("#demoNote").classList.toggle("hidden", !s.profile.demo);
@@ -95,7 +97,7 @@ async function loadState() {
   renderCatalog();
 }
 $("#shopSel").onchange = async (e) => {
-  await api("/api/profile/select", { id: e.target.value });
+  await api("/api/profile/select", { id: e.target.value }); APP.shop = e.target.value;
   VIEW = null; CH = {}; SEL.clear(); $("#viewCard").classList.add("hidden");
   await init();
 };
@@ -867,25 +869,25 @@ $("#sCheck").onclick = async () => {
 };
 $("#shops").addEventListener("click", async (e) => {
   const pick = e.target.dataset.pick, del = e.target.dataset.del;
-  if (pick) { await api("/api/profile/select", { id: pick }); VIEW = null; CH = {}; $("#viewCard").classList.add("hidden"); await init(); showTab("settings"); }
+  if (pick) { await api("/api/profile/select", { id: pick }); APP.shop = pick; VIEW = null; CH = {}; $("#viewCard").classList.add("hidden"); await init(); showTab("settings"); }
   if (del) {
     const q = APP.profiles.find((x) => x.id === del);
     if (!(await modal(`<h3>Удалить магазин «${esc(q.name)}»?</h3><p>Ключ и настройки магазина будут удалены из программы. В Озоне ничего не изменится.</p>`, "Удалить"))) return;
-    await api("/api/profile/delete", { id: del }); VIEW = null; $("#viewCard").classList.add("hidden"); await init(); showTab("settings");
+    await api("/api/profile/delete", { id: del }); if (APP.shop === del) APP.shop = null; VIEW = null; $("#viewCard").classList.add("hidden"); await init(); showTab("settings");
   }
 });
 $("#shopNew").onclick = async () => {
   if (!(await modal(`<h3>Новый магазин</h3><input id="newShop" placeholder="Название магазина">`, "Создать"))) return;
-  await api("/api/profile/new", { name: ($("#newShop") || {}).value || "" });
+  APP.shop = (await api("/api/profile/new", { name: ($("#newShop") || {}).value || "" })).id;
   VIEW = null; $("#viewCard").classList.add("hidden"); await init(); showTab("settings");
 };
 $("#modalBody").addEventListener("input", (e) => { if (e.target.id === "newShop") $("#modalBody").dataset.v = e.target.value; });
 $("#shopDemo").onclick = async () => {
-  await api("/api/profile/new", { name: "Демо-магазин", demo: true });
+  APP.shop = (await api("/api/profile/new", { name: "Демо-магазин", demo: true })).id;
   VIEW = null; $("#viewCard").classList.add("hidden"); await init(); showTab("main");
   $("#loadBtn").click();
 };
-$("#dExport").onclick = () => { const a = document.createElement("a"); a.href = "/export"; document.body.appendChild(a); a.click(); a.remove(); toast("Файл с настройками сохранён в «Загрузки»"); };
+$("#dExport").onclick = () => { const a = document.createElement("a"); a.href = "/export" + (APP.shop ? "?shop=" + encodeURIComponent(APP.shop) : ""); document.body.appendChild(a); a.click(); a.remove(); toast("Файл с настройками сохранён в «Загрузки»"); };
 $("#dImport").onclick = () => $("#dFile").click();
 $("#dFile").onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ""; if (!f) return;
