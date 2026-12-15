@@ -44,12 +44,26 @@ const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = se
 const dt = (s) => { if (!s) return ""; const d = new Date(s); return isNaN(d) ? s : d.toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }); };
 
 /* задача на сервере: ждём окончания, показываем журнал шагов */
+// Шкала задачи: проценты — по страницам товаров и ответам Озона, «осталось» — по скорости этой задачи.
+const clock = (s) => { s = Math.max(0, Math.round(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+function showPct(box, j) {
+  const bar = box && box.querySelector(".progress");
+  if (!bar) return;
+  const pct = j.state === "done" ? 100 : j.pct || 0;
+  const i = bar.querySelector("i");
+  if (pct > 0) { i.classList.remove("indet"); i.style.width = Math.max(2, pct).toFixed(1) + "%"; }
+  let info = box.querySelector(".pct-info");
+  if (!info) { info = document.createElement("div"); info.className = "pct-info muted small"; bar.after(info); }
+  const left = j.state === "run" && pct >= 5 && j.elapsed > 2 ? " · осталось ~" + clock(j.elapsed * (100 - pct) / pct) : "";
+  info.textContent = (pct > 0 ? Math.floor(pct) + "% · " : "") + "прошло " + clock(j.elapsed) + left;
+}
 function runJob(jid, logEl) {
   return new Promise((res, rej) => {
     const tick = async () => {
       try {
         const j = await api("/api/job", { id: jid });
         if (logEl) { logEl.innerHTML = j.log.map((l) => `<div>${esc(l)}</div>`).join(""); logEl.scrollTop = 1e9; }
+        if (logEl) showPct(logEl.parentElement, j);
         if (j.state === "run") { jobTimer = setTimeout(tick, 600); return; }
         if (j.state === "error") rej(new Error(j.error)); else res(j.result);
       } catch (e) { rej(e); }

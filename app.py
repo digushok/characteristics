@@ -147,7 +147,10 @@ def api_never(b):
 
 # ------------------------------------------------------------------ каталог и категории
 def _job_view(j):
-    return {k: j[k] for k in ("id", "title", "state", "log", "result", "error")}
+    out = {k: j[k] for k in ("id", "title", "state", "log", "result", "error")}
+    out["pct"] = round(j.get("pct", 0.0), 1)
+    out["elapsed"] = round(time.time() - j["started"], 1)
+    return out
 
 
 def api_job(b):
@@ -297,8 +300,9 @@ def api_apply_many(b):
 
     def run(pr):
         out = {"ok": 0, "total": 0, "entry": None, "entries": []}
-        for a, ch in parts:
-            r = E.apply_changes(pid, key, a, ch, pr)
+        for k, (a, ch) in enumerate(parts):
+            with E.part(pr, k / len(parts), (k + 1) / len(parts)):
+                r = E.apply_changes(pid, key, a, ch, pr)
             out["ok"] += r["ok"]
             out["total"] += r["total"]
             out["entries"].append(r["entry"])

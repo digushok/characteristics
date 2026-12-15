@@ -6,6 +6,7 @@ import threading
 import time
 import traceback
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 
 import statdb as SD
@@ -115,8 +116,13 @@ def read_attributes(client, filt=None, progress=None):
                 "type_id": int(it.get("type_id") or 0),
                 "attrs": _attrs_map(it),
             })
-        if progress:
-            progress(f"Характеристики товаров: {len(out)}")
+        total = js.get("total") if isinstance(js, dict) else None
+        try:
+            total = int(total or (js.get("result") or {}).get("total") or 0) if isinstance(js, dict) else 0
+        except (TypeError, ValueError, AttributeError):
+            total = 0
+        tick(progress, f"Характеристики товаров: {len(out)}" + (f" из {total}" if total else ""),
+             len(out), total or None)
         new_last = _last_id(js)
         if not items or not new_last or new_last == last or len(items) < 1000:
             break
@@ -134,8 +140,8 @@ def read_info(client, ids, progress=None):
             sku = it.get("sku") or next((s.get("sku") for s in it.get("sources") or [] if s.get("sku")), "")
             out[int(it.get("id") or 0)] = {"created_at": it.get("created_at") or "", "sku": str(sku or ""),
                                            "archived": bool(it.get("is_archived") or it.get("is_autoarchived"))}
-        if progress:
-            progress(f"Даты создания карточек: {min(i + 1000, len(ids))} из {len(ids)}")
+        tick(progress, f"Даты создания карточек: {min(i + 1000, len(ids))} из {len(ids)}",
+             min(i + 1000, len(ids)), len(ids))
     return out
 
 
@@ -158,8 +164,10 @@ def read_tree(client):
 def load_catalog(pid, progress=None):
     profile = ST.get_profile(pid)
     c = make_client(profile)
-    prods = read_attributes(c, progress=progress)
-    info = read_info(c, [p["id"] for p in prods], progress=progress)
+    with part(progress, 0.0, 0.6):          # характеристики — самое долгое: страницы по 1000 товаров
+        prods = read_attributes(c, progress=progress)
+    with part(progress, 0.6, 0.93):
+        info = read_info(c, [p["id"] for p in prods], progress=progress)
     for p in prods:
         i = info.get(p["id"]) or {}
         p["created_at"] = i.get("created_at") or ""
@@ -462,19 +470,63 @@ def category_view(pid, key, attr_id, refresh_dict=False):
 JOBS = {}
 
 
+class Progress:
+    """Ход задачи для журнала окна и шкалы: progress("текст") — строка журнала, progress("текст", сделано, всего) —
+    ещё и доля шкалы. Части задачи получают свой кусок шкалы через `with progress.part(a, b)` (доли 0…1)."""
+
+    def __init__(self, job):
+        self.job, self.ranges = job, [(0.0, 1.0)]
+
+    def __call__(self, msg=None, done=None, total=None):
+        if msg:
+            self.job["log"].append(time.strftime("%H:%M:%S ") + msg)
+            self.job["log"] = self.job["log"][-200:]
+        if total:
+            a, b = self.ranges[-1]
+            f = a + (b - a) * max(0.0, min(1.0, float(done) / float(total)))
+            self.job["pct"] = max(self.job.get("pct", 0.0), min(99.5, 100 * f))
+
+    @contextmanager
+    def part(self, a, b):
+        pa, pb = self.ranges[-1]
+        self.ranges.append((pa + (pb - pa) * a, pa + (pb - pa) * b))
+        try:
+            yield
+        finally:
+            self(None, 1, 1)            # конец своего куска, а не всей шкалы
+            self.ranges.pop()
+
+
+def tick(progress, msg=None, done=None, total=None):
+    """Сообщить ход, если задача умеет шкалу (в тестах progress бывает простой функцией)."""
+    if not progress:
+        return
+    if isinstance(progress, Progress):
+        progress(msg, done, total)
+    elif msg:
+        progress(msg)
+
+
+@contextmanager
+def part(progress, a, b):
+    if isinstance(progress, Progress):
+        with progress.part(a, b):
+            yield
+    else:
+        yield
+
+
 def start_job(title, fn):
     jid = uuid.uuid4().hex[:8]
-    job = {"id": jid, "title": title, "state": "run", "log": [], "result": None, "error": None, "started": time.time()}
+    job = {"id": jid, "title": title, "state": "run", "log": [], "result": None, "error": None, "started": time.time(),
+           "pct": 0.0}
     JOBS[jid] = job
-
-    def progress(msg):
-        job["log"].append(time.strftime("%H:%M:%S ") + msg)
-        job["log"] = job["log"][-200:]
+    progress = Progress(job)
 
     def run():
         try:
             job["result"] = fn(progress)
-            job["state"] = "done"
+            job["state"], job["pct"] = "done", 100.0
         except OzonError as e:
             job["error"] = str(e)
             job["state"] = "error"
@@ -513,8 +565,9 @@ def _send(client, attr_id, items, progress):
             {"id": int(attr_id), "complex_id": 0, "values": it["values"]}]} for it in part]}
         js = client.post("/v1/product/attributes/update", body)
         task = js.get("task_id") or (js.get("result") or {}).get("task_id") if isinstance(js, dict) else None
-        if progress:
-            progress(f"Отправлено {min(i + UPDATE_CHUNK, len(items))} из {len(items)}, задача Озона {task}")
+        # шкала: отправка куска — треть его доли, остальное — по товарам, которые Озон уже обработал
+        tick(progress, f"Отправлено {min(i + UPDATE_CHUNK, len(items))} из {len(items)}, задача Озона {task}",
+             i + 0.3 * len(part), len(items))
         if not task:
             for it in part:
                 res[it["offer_id"]] = ("failed", f"Озон не вернул номер задачи: {js}")
@@ -525,8 +578,11 @@ def _send(client, attr_id, items, progress):
             st = {str(x.get("offer_id")): x for x in _items(js)}
             pending = [o for o in (it["offer_id"] for it in part)
                        if str((st.get(o) or {}).get("status", "pending")).lower() in ("pending", "processing", "in_progress", "")]
+            tick(progress, None, i + len(part) - 0.7 * len(pending), len(items))
             if not pending or time.time() - t0 > 180:
                 break
+            if len(pending) < len(part):
+                tick(progress, f"Озон обрабатывает: готово {len(part) - len(pending)} из {len(part)}")
             client.sleep(3 * client.speed)
         for it in part:
             x = st.get(it["offer_id"])
@@ -595,8 +651,8 @@ def _send_offers(client, items, progress):
                 errs[str(e.get("offer_id") or "")] = e.get("message") or e.get("code") or "ошибка Озона"
         for it in part:
             res[it["offer_id"]] = ("failed", errs[it["offer_id"]]) if it["offer_id"] in errs else ("ok", "")
-        if progress:
-            progress(f"Артикулы: отправлено {min(i + OFFER_CHUNK, len(items))} из {len(items)}")
+        tick(progress, f"Артикулы: отправлено {min(i + OFFER_CHUNK, len(items))} из {len(items)}",
+             min(i + OFFER_CHUNK, len(items)), len(items))
     return res
 
 
@@ -736,6 +792,7 @@ def verify(pid, eid, progress):
     now = {}
     offer = e["attr_id"] == OFFER
     for i in range(0, len(ids), 1000):
+        tick(progress, f"Читаю товары из Озона: {i} из {len(ids)}", i, len(ids))
         for p in read_attributes(c, {"product_id": [str(x) for x in ids[i:i + 1000]], "visibility": "ALL"}):
             now[p["id"]] = ([{"dictionary_value_id": 0, "value": p["offer_id"]}] if offer
                             else p["attrs"].get(str(e["attr_id"])) or [])
