@@ -51,6 +51,11 @@
   `overrides` + `batch_names`. У .exe на Windows файл до «Статистики» на сервере не доходит. В app.js — `openNewBatch`,
   `/api/newbatch/draft`, `/api/newbatch/create` (`check`). На настоящем Озоне не проверено. Тесты — `tests/test_newbatch.py`.
 
+- Команда из «Поставок» (1.14.0): `/api/ext/newbatch` {client_id, skus прошлой партии, vols, prices} → `newbatch.ext_create`
+  (перечитать товары, `draft`, только нужные объёмы, `create` со штрихкодами), ход — `/api/ext/job`; магазин — `find_profile`
+  по Client-Id (демо — по id). Сеть Docker `ozon` создаёт `server/compose.yml` этой программы. Артикул по умолчанию — прошлый
+  + «0». Тесты — `FromPostavka` в `tests/test_newbatch.py`.
+
 ## Как работаем
 - Перед большой фичей — коротко изложить, как понял, и предложить варианты; мелкие правки — сразу.
 - Каждое согласованное изменение заканчивается выпуском **без отдельного вопроса** (пользователь так попросил):
