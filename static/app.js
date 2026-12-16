@@ -850,6 +850,7 @@ function renderSettings() {
   $("#sName").value = p.name || ""; $("#sClient").value = p.client_id || "";
   $("#sKey").value = ""; $("#sKey").placeholder = p.api_key_set ? "ключ сохранён — введите новый, чтобы заменить" : "";
   $("#sDemo").checked = !!p.demo;
+  $("#keyHelp").open = !p.demo && !p.api_key_set;   // новый магазин — подсказка о ключе сразу открыта
   $("#sDb").value = p.ozon_data_db || "";
   statShops(p.ozon_data_shop || "");
   UNITS = s.units.map((u) => ({ u, on: !s.units_off.includes(u) }));
@@ -939,7 +940,7 @@ $("#sCheck").onclick = async () => {
   $("#sMsg").textContent = "Проверяю…";
   try {
     const r = await api("/api/check");
-    $("#sMsg").innerHTML = `<span class="good">Подключено.</span> Роли ключа: ${esc(r.roles.join(", ") || "—")}` + (r.missing.length ? `<div class="err-text">Ключу не хватает методов: ${esc(r.missing.join(", "))} — добавьте роль в кабинете Озона</div>` : "");
+    $("#sMsg").innerHTML = `<span class="good">Подключено.</span> Роли ключа: ${esc(r.roles.join(", ") || "—")}` + (r.expires_at ? `. Ключ действует до ${esc(String(r.expires_at).slice(0, 10).split("-").reverse().join("."))}` : "") + (r.missing.length ? `<div class="err-text">Ключу не хватает методов: ${esc(r.missing.join(", "))} — сделайте новый ключ с ролями из подсказки ниже (или Admin)</div>` : "");
   } catch (e) { $("#sMsg").innerHTML = `<span class="err-text">${esc(e.message)}</span>`; }
 };
 $("#shops").addEventListener("click", async (e) => {

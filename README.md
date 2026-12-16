@@ -19,7 +19,7 @@
 
 ## Ключ API
 
-Кабинет Ozon → Настройки → Seller API → ключ с ролями **Product** и **Description Category**
+Кабинет Ozon → Настройки → Seller API → ключ с ролями **Product**, **Description Category** и **Barcode** (цены входят в Product)
 (справочник допустимых значений). Проверка: Настройки → «Проверить подключение».
 
 ## Методы Озона
