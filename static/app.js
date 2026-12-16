@@ -245,8 +245,11 @@ function renderView() {
     if (!rows.length) return;
     shown += rows.length;
     const allSel = rows.every((r) => SEL.has(r.pid));
-    html += `<tbody><tr class="bh"><td class="ck"><input type="checkbox" data-bsel="${esc(b.id)}" ${allSel ? "checked" : ""}></td><td colspan="5">${b.none ? `Без партии<span class="muted">${text ? "нет в «Статистике Ozon»" : "нет в «Статистике Ozon» — не меняются, пока она их не соберёт"} · ${b.count} шт</span>` : `Партия ${b.n}${b.name ? ` · ${esc(b.name)}` : ""}<span class="muted">${b.from === b.date ? b.date : b.from + " – " + b.date} · ${b.count} шт</span>${bi === 0 && !b.none ? '<span class="tag">самая свежая</span>' : ""}${b.manual ? '<span class="chip plain">своя</span>' : ""}<span class="vols">${esc(b.vols.join(" · "))}</span>`}${!b.none && (APP.volId || APP.modelId) ? `<button class="btn soft sm bedit" data-bedit="${esc(b.id)}" title="Объём и название модели сразу для всех товаров партии">Изменить партию…</button>` : ""}<button class="btn ghost sm bhide" data-bhide="${esc(b.id)}" title="Убрать партию с этой страницы: её товары не меняются, а их значения считаются занятыми">Скрыть партию</button></td></tr>`;
-    for (const r of rows) html += rowHtml(r, use);
+    // партия без повторов и без правок свёрнута: сразу видно, где проблема (поиск разворачивает всё)
+    const clean = !text && !q && rows.every((r) => !isChange(r) && (r.never || r.nobatch || (r.actual && r.cands.length)) && !(use.get(finalOf(r).k) || []).some((x) => x.pid !== r.pid));
+    const folded = clean && !OPENB.has(b.id);
+    html += `<tbody><tr class="bh"><td class="ck"><input type="checkbox" data-bsel="${esc(b.id)}" ${allSel ? "checked" : ""}></td><td colspan="5">${b.none ? `Без партии<span class="muted">${text ? "нет в «Статистике Ozon»" : "нет в «Статистике Ozon» — не меняются, пока она их не соберёт"} · ${b.count} шт</span>` : `Партия ${b.n}${b.name ? ` · ${esc(b.name)}` : ""}<span class="muted">${b.from === b.date ? b.date : b.from + " – " + b.date} · ${b.count} шт</span>${bi === 0 && !b.none ? '<span class="tag">самая свежая</span>' : ""}${b.manual ? '<span class="chip plain">своя</span>' : ""}<span class="vols">${esc(b.vols.join(" · "))}</span>`}${!b.none && (APP.volId || APP.modelId) ? `<button class="btn soft sm bedit" data-bedit="${esc(b.id)}" title="Объём и название модели сразу для всех товаров партии">Изменить партию…</button>` : ""}${clean ? `<button class="btn ghost sm bfold" data-bfold="${esc(b.id)}" title="${folded ? "Показать товары партии" : "Свернуть партию"}">${folded ? `✓ без повторов · показать ${rows.length} шт ▾` : "свернуть ▴"}</button>` : ""}<button class="btn ghost sm bhide" data-bhide="${esc(b.id)}" title="Убрать партию с этой страницы: её товары не меняются, а их значения считаются занятыми">Скрыть партию</button></td></tr>`;
+    if (!folded) for (const r of rows) html += rowHtml(r, use);
     html += `</tbody>`;
   });
   const hid = v.batches.filter((b) => b.hidden);
@@ -254,6 +257,13 @@ function renderView() {
   if (!shown) html += `<tbody><tr class="empty"><td colspan="6">${q || only ? "Ничего не найдено" : "В категории нет товаров"}</td></tr></tbody>`;
   $("#vt").innerHTML = html;
   renderSummary(use);
+}
+// с кем повтор — коротко: «Партия 6» (полные названия — во всплывающей подсказке)
+function batchName(x) {
+  const r = (VIEW.rows || []).find((y) => y.pid === x.pid) || x;
+  const b = (VIEW.batches || []).find((y) => y.id === r.batch);
+  if (!b) return "товаром вне списка";
+  return b.none ? "товаром без партии" : `Партией ${b.n}${b.name ? " · " + b.name : ""}`;
 }
 function rowHtml(r, use) {
   const f = finalOf(r), ch = isChange(r), who = (use.get(f.k) || []).filter((x) => x.pid !== r.pid);
@@ -264,7 +274,7 @@ function rowHtml(r, use) {
   else if (r.nobatch) st = '<span class="chip plain">нет в «Статистике»</span>';
   else if (!r.actual) st = '<span class="chip warn">нет объёма в названии</span>';
   else if (!r.cands.length) st = '<span class="chip warn">нет подходящих значений</span>';
-  else if (dup) st = `<span class="chip err">повтор</span><div class="dup-who" title="${esc(who.map((x) => x.name).join("\n"))}">${esc(who[0].name)}${who.length > 1 ? ` и ещё ${who.length - 1}` : ""}</div>`;
+  else if (dup) st = `<span class="chip err">повтор</span><div class="dup-who" title="${esc(who.map((x) => x.name).join("\n"))}">с ${esc(batchName(who[0]))}${who.length > 1 ? ` и ещё ${who.length - 1}` : ""}</div>`;
   else if (ch) st = '<span class="chip run">изменится</span>';
   else st = '<span class="chip ok">без повторов</span>';
   let sel = "";
@@ -333,7 +343,10 @@ $("#vt").addEventListener("change", (e) => {
     renderView();
   }
 });
+const OPENB = new Set();          // развёрнутые вручную партии без повторов
 $("#vt").addEventListener("click", async (e) => {
+  const fb = e.target.closest("[data-bfold]");
+  if (fb) { const id = fb.dataset.bfold; if (OPENB.has(id)) OPENB.delete(id); else OPENB.add(id); return renderView(); }
   const pk = e.target.closest("[data-pick]");
   if (pk) {
     const r = rowBy(pk.dataset.pick);
@@ -926,3 +939,86 @@ async function init() {
 }
 init().then(() => checkUpdate(false, true)).catch((e) => toast(e.message, true));
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+
+/* ── Удобства интерфейса (общие для программ Ozon) ──
+   1) шапка длинной таблицы остаётся на экране при прокрутке страницы;
+   2) длинное пояснение под заголовком карточки — первая фраза и «?» (по нажатию — весь текст). */
+window.UIX_BARS = ".top, .selbar";
+(function () {
+  const topH = () => {
+    let h = 0;
+    for (const el of document.querySelectorAll(window.UIX_BARS || ".top, header.top, .topbar")) {
+      const cs = getComputedStyle(el), r = el.getBoundingClientRect();
+      // закреплённая полоса считается, только когда она и правда прижата к верху экрана
+      if ((cs.position === "sticky" || cs.position === "fixed") && r.height && r.top <= (parseFloat(cs.top) || 0) + 1) h = Math.max(h, r.bottom);
+    }
+    return Math.max(0, h);
+  };
+  let queued = false;
+  function stick() {
+    queued = false;
+    const off = topH();
+    for (const t of document.querySelectorAll(window.UIX_TABLES || "table.grid")) {
+      const head = t.tHead;
+      if (!head || !t.offsetParent) continue;
+      const box = t.parentElement;      // таблица в своей прокрутке по высоте — там шапка уже своя
+      if (box && box.clientHeight + 2 < t.offsetHeight && getComputedStyle(box).overflowY !== "visible") continue;
+      const r = t.getBoundingClientRect(), hh = head.getBoundingClientRect().height;
+      const tall = r.height > hh * 6 && r.height > 320;
+      const y = tall ? Math.min(Math.max(0, off - r.top), r.height - hh * 3) : 0;
+      if (y > 0) {
+        head.classList.add("stuck");
+        head.style.transform = "translateY(" + y + "px)";
+      } else if (head.classList.contains("stuck")) {
+        head.classList.remove("stuck");
+        head.style.transform = "";
+      }
+    }
+  }
+  const later = () => { if (!queued) { queued = true; requestAnimationFrame(stick); } };
+  addEventListener("scroll", later, { passive: true });
+  addEventListener("resize", later);
+  document.addEventListener("click", () => setTimeout(later, 50), true);
+
+  const LIMIT = 120;
+  function firstSentence(s) {
+    const m = s.match(/^(.{20,}?[.!?])\s+(?=[А-ЯЁA-Z«(])/);
+    return m && m[1].length < s.length - 15 ? m[1] : null;
+  }
+  function fold(p) {
+    if (p.dataset.fold || p.id || p.children.length) return;
+    const full = p.textContent.trim();
+    if (full.length <= LIMIT) return;
+    const first = firstSentence(full);
+    if (!first) return;
+    p.dataset.fold = "1";
+    p.textContent = "";
+    const short = document.createElement("span");
+    short.textContent = first;
+    const rest = document.createElement("span");
+    rest.className = "fold-rest";
+    rest.textContent = " " + full.slice(first.length).trim();
+    rest.hidden = true;
+    const q = document.createElement("button");
+    q.type = "button";
+    q.className = "fold-q";
+    q.textContent = "?";
+    q.title = "Подробнее";
+    q.setAttribute("aria-expanded", "false");
+    q.onclick = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      rest.hidden = !rest.hidden;
+      q.textContent = rest.hidden ? "?" : "×";
+      q.title = rest.hidden ? "Подробнее" : "Свернуть";
+      q.setAttribute("aria-expanded", String(!rest.hidden));
+    };
+    p.append(short, rest, " ", q);
+  }
+  function foldAll() { document.querySelectorAll(window.UIX_FOLD || "p.sub, .card-h p").forEach(fold); }
+  let foldQueued = false;
+  const foldLater = () => { if (!foldQueued) { foldQueued = true; setTimeout(() => { foldQueued = false; foldAll(); later(); }, 60); } };
+  function start() { foldAll(); new MutationObserver(foldLater).observe(document.body, { childList: true, subtree: true }); }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
+  window.uixFold = foldAll;
+  window.uixStick = later;
+})();

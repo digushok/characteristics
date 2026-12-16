@@ -628,3 +628,12 @@ body.server #quitBtn, body.server #dOpen { display: none !important; }
 .of-rep { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; }
 .of-rep input { flex: 1 1 140px; }
 .of-t input { width: 100%; min-width: 160px; font: inherit; }
+
+/* Удобства интерфейса: закреплённая шапка таблицы и «?» у длинных пояснений */
+thead.stuck { position: relative; z-index: 4; }
+thead.stuck th { background: var(--card, #fff); box-shadow: 0 1px 0 var(--line, #e6e8ef); }
+.fold-q { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0;
+  margin-left: 2px; border: 0; border-radius: 50%; background: var(--field, #eef0f5); color: var(--muted, #6b7280);
+  font: 600 11px/1 inherit; cursor: pointer; vertical-align: 1px; }
+.fold-q:hover { background: var(--line, #e2e5ec); color: var(--ink, #111); }
+.vt .bh .bfold { color: var(--ok, #15803d); }
