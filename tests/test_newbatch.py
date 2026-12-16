@@ -129,3 +129,24 @@ class FromPostavka(unittest.TestCase):
         self.assertTrue(any(i["new_offer"].endswith("00") for i in d2["items"]))
         with self.assertRaises(Exception):
             NB.ext_create(p["id"], [sku], ["3 ГБ"], {}, lambda *a: None, reload=False)
+
+
+class TbAsGb(unittest.TestCase):
+    """1.14.1: «Поставки» просят «1 ТБ», а в названии прошлой партии «1024 ГБ» — это один объём."""
+    def test_tb_matches_gb(self):
+        p = ST.new_profile("Демо ТБ", demo=True)
+        E.load_catalog(p["id"])
+        path = ST.shop_dir(p["id"], "demo_ozon.json")
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        for q in d["products"]:
+            if q["offer_id"] == "MSD-KIN-1T":
+                q["name"] = q["name"].replace("1 ТБ", "1024 ГБ")
+            if q["offer_id"] == "MSD-KIN-2T":
+                q["name"] = q["name"].replace("2 ТБ", "2048 ГБ")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+        E._demo.pop(p["id"], None)
+        r = NB.ext_create(p["id"], ["1700000007"], ["1 ТБ", "2 ТБ", "32 ГБ"], {"1 ТБ": 5000}, lambda *a: None)
+        self.assertEqual(r["ok"], 3)
+        self.assertEqual({i["actual"] for i in r["items"]}, {"1024 ГБ", "2048 ГБ", "32 ГБ"})

@@ -624,11 +624,14 @@ def ext_create(pid, skus, vols, prices, progress, reload=True):
             E.load_catalog(pid, progress)
     key = key_of_sku(pid, skus)
     d = draft(pid, key)
-    want = {VO.value_key(v) for v in vols or [] if VO.value_key(v)}
-    pr = {VO.value_key(k): v for k, v in (prices or {}).items()}
+    def gb(t):                              # объём одной меркой: «1 ТБ» = «1024 ГБ» (1.14.1)
+        v = VO.parse(t or "")
+        return round(VO.size(v)) if v else None
+    want = {gb(v) for v in vols or [] if gb(v)}
+    pr = {gb(k): v for k, v in (prices or {}).items() if gb(k)}
     items = []
     for it in d["items"]:
-        k = VO.value_key(it["actual"] or "")
+        k = gb(it["actual"])
         if want and k not in want:
             continue
         if not it["vol"]:
@@ -636,9 +639,11 @@ def ext_create(pid, skus, vols, prices, progress, reload=True):
         items.append({"src_pid": it["src_pid"], "new_offer": it["new_offer"], "vol_t": it["vol"]["t"],
                       "vol_id": it["vol"]["id"], "price": str(pr.get(k) or it["price"] or ""),
                       "old_price": str(it["old_price"] or ""), "min_price": str(it["min_price"] or "")})
-    missing = want - {VO.value_key(it["actual"] or "") for it in d["items"]}
+    missing = want - {gb(it["actual"]) for it in d["items"]}
     if missing:
-        raise OzonError("В прошлой партии нет объёмов: " + ", ".join(sorted(m.replace("|", " ") for m in missing)))
+        names = [v for v in vols if gb(v) in missing]
+        raise OzonError("В прошлой партии нет объёмов: " + ", ".join(names) +
+                        " (есть: " + ", ".join(it["actual"] or "?" for it in d["items"]) + ")")
     for it in items:                        # «0 ₽» Озон не примет, а зачёркнутая должна быть выше цены
         try:
             if it["old_price"] and float(it["old_price"]) <= float(it["price"]):
