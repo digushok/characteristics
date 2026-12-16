@@ -130,9 +130,11 @@ class MockOzon:
     # ---------------------------------------------------------------
     def h_v1_roles(self, b):
         return 200, {"roles": [
-            {"name": "Product", "methods": ["/v4/product/info/attributes", "/v1/product/attributes/update"]},
-            {"name": "Description Category", "methods": ["/v1/description-category/attribute"]},
-            {"name": "Prices", "methods": ["/v5/product/info/prices", "/v1/product/import/prices"]}],
+            {"name": "Product", "methods": ["/v4/product/info/attributes", "/v1/product/attributes/update",
+                                            "/v5/product/info/prices", "/v1/product/import/prices"]},
+            {"name": "Description Category", "methods": ["/v1/description-category/attribute",
+                                                         "/v1/description-category/attribute/values"]},
+            {"name": "Barcode", "methods": ["/v1/barcode/generate"]}],
             "expires_at": "2027-12-31T00:00:00Z"}
 
     def h_v4_product_info_attributes(self, b):

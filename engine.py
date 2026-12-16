@@ -174,7 +174,7 @@ def load_catalog(pid, progress=None):
             prices = read_prices(c, [p["id"] for p in prods], progress=progress)
     except OzonError as e:
         if progress:
-            progress(f"Цены не получены ({e}) — нужна роль ключа «Prices» (или «Product»)")
+            progress(f"Цены не получены ({e}) — нужна роль ключа «Product»")
     for p in prods:
         i = info.get(p["id"]) or {}
         p["created_at"] = i.get("created_at") or ""
