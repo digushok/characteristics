@@ -248,7 +248,7 @@ function renderView() {
     // партия без повторов и без правок свёрнута: сразу видно, где проблема (поиск разворачивает всё)
     const clean = !text && !q && rows.every((r) => !isChange(r) && (r.never || r.nobatch || (r.actual && r.cands.length)) && !(use.get(finalOf(r).k) || []).some((x) => x.pid !== r.pid));
     const folded = clean && !OPENB.has(b.id);
-    html += `<tbody><tr class="bh"><td class="ck"><input type="checkbox" data-bsel="${esc(b.id)}" ${allSel ? "checked" : ""}></td><td colspan="5">${b.none ? `Без партии<span class="muted">${text ? "нет в «Статистике Ozon»" : "нет в «Статистике Ozon» — не меняются, пока она их не соберёт"} · ${b.count} шт</span>` : `Партия ${b.n}${b.name ? ` · ${esc(b.name)}` : ""}<span class="muted">${b.from === b.date ? b.date : b.from + " – " + b.date} · ${b.count} шт</span>${bi === 0 && !b.none ? '<span class="tag">самая свежая</span>' : ""}${b.manual ? '<span class="chip plain">своя</span>' : ""}<span class="vols">${esc(b.vols.join(" · "))}</span>`}${!b.none && (APP.volId || APP.modelId) ? `<button class="btn soft sm bedit" data-bedit="${esc(b.id)}" title="Объём и название модели сразу для всех товаров партии">Изменить партию…</button>` : ""}${clean ? `<button class="btn ghost sm bfold" data-bfold="${esc(b.id)}" title="${folded ? "Показать товары партии" : "Свернуть партию"}">${folded ? `✓ без повторов · показать ${rows.length} шт ▾` : "свернуть ▴"}</button>` : ""}<button class="btn ghost sm bhide" data-bhide="${esc(b.id)}" title="Убрать партию с этой страницы: её товары не меняются, а их значения считаются занятыми">Скрыть партию</button></td></tr>`;
+    html += `<tbody><tr class="bh"><td class="ck"><input type="checkbox" data-bsel="${esc(b.id)}" ${allSel ? "checked" : ""}></td><td colspan="5">${b.none ? `Без партии<span class="muted">${text ? "нет в «Статистике Ozon»" : "нет в «Статистике Ozon» — не меняются, пока она их не соберёт"} · ${b.count} шт</span>` : `Партия ${b.n}${b.name ? ` · ${esc(b.name)}` : ""}<span class="muted">${b.from === b.date ? b.date : b.from + " – " + b.date} · ${b.count} шт</span>${bi === 0 && !b.none ? '<span class="tag">самая свежая</span>' : ""}${b.manual ? '<span class="chip plain">своя</span>' : ""}<span class="vols">${esc(b.vols.join(" · "))}</span>`}${bi === 0 && !b.none && APP.volId && !b.hidden ? `<button class="btn primary sm bnew" data-bnew="1" title="Копии карточек этой партии: новые артикулы, свободные объёмы, новая модель и своя группа в «Статистике Ozon»">+ Новая партия…</button>` : ""}${!b.none && (APP.volId || APP.modelId) ? `<button class="btn soft sm bedit" data-bedit="${esc(b.id)}" title="Объём и название модели сразу для всех товаров партии">Изменить партию…</button>` : ""}${clean ? `<button class="btn ghost sm bfold" data-bfold="${esc(b.id)}" title="${folded ? "Показать товары партии" : "Свернуть партию"}">${folded ? `✓ без повторов · показать ${rows.length} шт ▾` : "свернуть ▴"}</button>` : ""}<button class="btn ghost sm bhide" data-bhide="${esc(b.id)}" title="Убрать партию с этой страницы: её товары не меняются, а их значения считаются занятыми">Скрыть партию</button></td></tr>`;
     if (!folded) for (const r of rows) html += rowHtml(r, use);
     html += `</tbody>`;
   });
@@ -354,6 +354,7 @@ $("#vt").addEventListener("click", async (e) => {
   }
   const of = e.target.closest("[data-offer]");
   if (of) return openOffers([rowBy(of.dataset.offer)]);
+  if (e.target.closest("[data-bnew]")) return openNewBatch();
   const be = e.target.closest("[data-bedit]");
   if (be) return openBatchEdit(be.dataset.bedit);
   const b = e.target.closest("[data-bhide],[data-bshow]"); if (!b) return;
@@ -538,6 +539,66 @@ function beRender() {
     + (st.dups ? `<div class="banner err">Будут повторы объёма у ${st.dups} товаров партии (с другими товарами категории)</div>` : "")
     + `<p>Изменится значений: <b>${st.n}</b>. Названия товаров не меняются, старые значения сохранятся в журнале — можно «Откатить».</p>`;
   $("#modalYes").textContent = st.n ? `Применить (${st.n})` : "Закрыть";
+}
+
+/* ---------------- новая партия (1.13.0) ---------------- */
+// Копии карточек самой свежей партии: артикул (номер партии + 1), свободный объём, одна новая модель, цены.
+// Всё правится в окне; перед созданием — проверка на сервере. Группа уходит в «Статистику Ozon» (stat_groups.json).
+async function openNewBatch() {
+  let d;
+  try { d = await api("/api/newbatch/draft", { key: VIEW.key }); } catch (e) { return toast(e.message, true); }
+  const it = d.items.map((x) => ({ ...x, vol_t: x.vol ? x.vol.t : "", vol_id: x.vol ? x.vol.id : 0 }));
+  let model = d.model, group = d.group, barcodes = true, errs = [];
+  const src = `Партия ${d.source.n}${d.source.name ? " · " + d.source.name : ""} · ${d.source.count} шт`;
+  for (;;) {
+    const volSel = (x, i) => {
+      const opts = x.cands.some((c) => c.t === x.vol_t) || !x.vol_t ? x.cands : [{ t: x.vol_t, id: x.vol_id }, ...x.cands];
+      return `<select data-nv="${i}">${x.vol_t ? "" : '<option value="">— нет свободного —</option>'}${opts.map((c) => `<option value="${esc(c.t)}" data-id="${c.id || 0}" ${c.t === x.vol_t ? "selected" : ""}>${esc(c.t)}</option>`).join("")}</select>`;
+    };
+    const html = `<h3>Новая партия</h3>
+      <p class="muted">Копия: ${esc(src)}${d.demo ? " · <b>демо-магазин</b>" : ""}. Название, фото, описание, размеры и остальные характеристики — как у образца; штрихкод не копируется.</p>
+      <div class="nb-f">
+        ${d.model_attr ? `<label><span>«${esc(d.model_attr.name)}» — одна на всю партию</span><input id="nbModel" value="${esc(model)}" maxlength="200" placeholder="${esc(d.old_model ? "было: " + d.old_model : "впишите модель")}"></label>` : `<div class="muted small">В категории нет «Названия модели»</div>`}
+        <label><span>Группа в «Статистике Ozon»</span><input id="nbGroup" value="${esc(group)}" maxlength="100" placeholder="например 8сд"></label>
+        <label class="chk"><input type="checkbox" id="nbBar" ${barcodes ? "checked" : ""}> Создать штрихкоды Озона</label>
+      </div>
+      ${d.notes.length ? `<div class="banner warn">${d.notes.map(esc).join("<br>")}</div>` : ""}
+      ${errs.length ? `<div class="banner err">${errs.map(esc).join("<br>")}</div>` : ""}
+      <div class="of-rep"><input id="nbA" placeholder="в артикулах заменить"><span>на</span><input id="nbB" placeholder="новый текст"><button class="btn soft sm" id="nbGo" type="button">Заменить во всех</button></div>
+      <div class="pv"><table class="grid pvt nb-t"><tr class="bh be-h"><td>Товар</td><td>Артикул</td><td>«${esc(d.vol_attr.name)}»</td><td>Цена</td><td>Зачёркнутая</td></tr>
+        ${it.map((x, i) => `<tr><td class="pname" title="${esc(x.name)}">${esc(x.name)}<div class="muted small">было: ${esc(x.offer_id)} · ${esc(x.vol_cur || "—")}</div></td>
+          <td data-l="Артикул"><input data-no="${i}" value="${esc(x.new_offer)}" maxlength="50"></td>
+          <td data-l="Объём">${volSel(x, i)}</td>
+          <td data-l="Цена"><input data-np="${i}" value="${esc(x.price)}" inputmode="decimal" class="num"></td>
+          <td data-l="Зачёркнутая"><input data-nop="${i}" value="${esc(x.old_price)}" inputmode="decimal" class="num"></td></tr>`).join("")}</table></div>
+      <p class="muted small">Будет создано карточек: <b>${it.length}</b>. Создание попадёт в журнал; «Откатить» отправит новые карточки в архив. Методы создания на настоящем Озоне ещё не проверены — после первой партии загляните в кабинет.</p>`;
+    const done = modal(html, `Создать (${it.length})`, { wide: true });
+    const body = $("#modalBody");
+    body.oninput = body.onchange = (e) => {
+      const t = e.target, ds = t.dataset;
+      if (ds.no !== undefined) it[ds.no].new_offer = t.value;
+      else if (ds.np !== undefined) it[ds.np].price = t.value;
+      else if (ds.nop !== undefined) it[ds.nop].old_price = t.value;
+      else if (ds.nv !== undefined) { it[ds.nv].vol_t = t.value; it[ds.nv].vol_id = +(t.selectedOptions[0] && t.selectedOptions[0].dataset.id || 0); }
+      else if (t.id === "nbModel") model = t.value;
+      else if (t.id === "nbGroup") group = t.value;
+      else if (t.id === "nbBar") barcodes = t.checked;
+    };
+    $("#nbGo").onclick = () => {
+      const a = $("#nbA").value, b = $("#nbB").value;
+      if (!a) return toast("Впишите, какой текст заменить", true);
+      it.forEach((x, i) => { x.new_offer = x.new_offer.split(a).join(b); const el = $(`[data-no="${i}"]`); if (el) el.value = x.new_offer; });
+    };
+    const ok = await done;
+    body.oninput = body.onchange = null;
+    if (!ok) return;
+    const req = { key: VIEW.key, model, group, barcodes, items: it.map((x) => ({ src_pid: x.src_pid, new_offer: x.new_offer, vol_t: x.vol_t, vol_id: x.vol_id, price: x.price, old_price: x.old_price, min_price: x.min_price })) };
+    try { errs = (await api("/api/newbatch/create", { ...req, check: true })).errors; } catch (e) { errs = [e.message]; }
+    if (errs.length) continue;
+    await runInModal("Создаю карточки новой партии…", () => api("/api/newbatch/create", req));
+    await loadView();
+    return;
+  }
 }
 
 /* ---------------- смена артикула ---------------- */
@@ -740,7 +801,7 @@ async function loadJournal() {
   try {
     const r = await api("/api/journal");
     $("#jItems").innerHTML = r.items.length ? r.items.map((e) => `<div class="bitem j" data-id="${esc(e.id)}">
-      <div><div class="t">${esc(dt(e.time.replace(" ", "T")))}</div><div class="m">${e.kind === "rollback" ? "откат" : "изменение"}${e.demo ? " · демо" : ""}</div></div>
+      <div><div class="t">${esc(dt(e.time.replace(" ", "T")))}</div><div class="m">${e.kind === "rollback" ? "откат" : e.kind === "create" ? "новая партия" : "изменение"}${e.demo ? " · демо" : ""}</div></div>
       <div><div class="t">${esc(e.category)}</div><div class="m">«${esc(e.attr_name)}»</div></div>
       <div><div class="t">${e.count}</div><div class="m">товаров</div></div>
       <div class="jstat">${Object.entries(e.stat).map(([k, n]) => `<span class="chip ${(STATUS[k] || [""])[0]}">${(STATUS[k] || ["", k])[1]}: ${n}</span>`).join("")}${e.rolled_back ? '<span class="chip plain">откачено</span>' : ""}</div>
@@ -753,11 +814,13 @@ async function showEntry(id) {
   try { e = await api("/api/journal/get", { id }); } catch (err) { return toast(err.message, true); }
   $("#jList").classList.add("hidden"); $("#jOne").classList.remove("hidden");
   const val = (vs) => (vs || []).map((v) => v.value).filter(Boolean).join(", ") || "—";
-  const canRb = e.items.some((it) => it.status === "ok" || it.status === "pending");
+  const created = e.attr_id === "create";      // «+ Новая партия»: откат — карточки в архив
+  const canRb = !(created && e.kind === "rollback") && e.items.some((it) => it.status === "ok" || it.status === "pending");
   $("#jOne").innerHTML = `<div class="back" id="jBack">‹ Журнал</div>
-    <div class="card"><div class="bhead"><h2>${e.kind === "rollback" ? "Откат" : "Изменение"} «${esc(e.attr_name)}» · ${esc(e.category)}</h2>
+    <div class="card"><div class="bhead"><h2>${e.kind === "rollback" ? "Откат" : e.kind === "create" ? "Новая партия" : "Изменение"} «${esc(e.attr_name)}» · ${esc(e.category)}</h2>
       <div class="actions"><button class="btn soft" id="jVerify">Сверить с Озоном</button>${canRb ? `<button class="btn danger" id="jRb">Откатить</button>` : ""}</div></div>
       <div class="meta"><div class="k"><span>Когда</span><b>${esc(dt(e.time.replace(" ", "T")))}</b></div><div class="k"><span>Товаров</span><b>${e.items.length}</b></div>
+      ${e.group ? `<div class="k"><span>Группа «Статистики»</span><b>${esc(e.group)}</b></div>` : ""}${e.model ? `<div class="k"><span>Модель</span><b>${esc(e.model)}</b></div>` : ""}
       ${e.verified ? `<div class="k"><span>Сверено</span><b>${esc(dt(e.verified.replace(" ", "T")))}</b></div>` : ""}
       ${e.rollback_of ? `<div class="k"><span>Откат изменения</span><b class="link" id="jOrig">${esc(e.rollback_of)}</b></div>` : ""}
       ${e.rolled_back ? `<div class="k"><span>Откачено</span><b class="link" id="jRbLink">${esc(e.rolled_back)}</b></div>` : ""}</div>
@@ -774,7 +837,8 @@ async function showEntry(id) {
   $("#jVerify").onclick = async () => { await runInModal("Сверяю с Озоном…", () => api("/api/journal/verify", { id })); showEntry(id); };
   if ($("#jRb")) $("#jRb").onclick = async () => {
     const n = e.items.filter((it) => it.status === "ok" || it.status === "pending").length;
-    if (!(await modal(`<h3>Откатить изменение?</h3><p>${n} товарам вернутся значения «Было». Откат тоже попадёт в журнал — его можно отменить так же.</p>`, "Откатить"))) return;
+    if (created && !(await modal(`<h3>Отправить новые карточки в архив?</h3><p>${n} карточек этой партии уйдут в архив Озона. Удалить их совсем можно в кабинете.</p>`, "В архив"))) return;
+    if (!created && !(await modal(`<h3>Откатить изменение?</h3><p>${n} товарам вернутся значения «Было». Откат тоже попадёт в журнал — его можно отменить так же.</p>`, "Откатить"))) return;
     const r = await runInModal("Откатываю…", () => api("/api/journal/rollback", { id }));
     VIEW && loadView();
     if (r && r.entry) showEntry(r.entry); else showEntry(id);

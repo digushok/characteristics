@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import adalerts
 import engine as E
+import newbatch as NB
 import statdb as SD
 import storage as ST
 import tls
@@ -365,6 +366,41 @@ def api_text_value(b):
     return {"k": k, "t": t}
 
 
+# ------------------------------------------------------------------ новая партия (1.13.0)
+def _nb_items(b):
+    out = []
+    for it in b.get("items") or []:
+        out.append({"src_pid": int(it["src_pid"]), "new_offer": E.norm_text(it.get("new_offer")),
+                    "vol_t": E.norm_text(it.get("vol_t")), "vol_id": int(it.get("vol_id") or 0),
+                    "price": str(it.get("price") or "").strip(), "old_price": str(it.get("old_price") or "").strip(),
+                    "min_price": str(it.get("min_price") or "").strip()})
+    return out
+
+
+def api_newbatch_draft(b):
+    """Черновик «+ Новая партия» по самой свежей партии категории."""
+    return NB.draft(_pid(), str(b.get("key") or ""))
+
+
+def api_newbatch_create(b):
+    """Создать карточки новой партии; check — только проверить (ошибки без записи)."""
+    pid = _pid()
+    key = str(b.get("key") or "")
+    items, model, group = _nb_items(b), E.norm_text(b.get("model")), E.norm_text(b.get("group"))
+    if b.get("check"):
+        attrs = E.attributes(pid, key)
+        va, ma = E.guess_attribute(attrs), next((a["id"] for a in attrs if E.is_model(a)), None)
+        for it in items:
+            it["vol_attr"], it["model_attr"] = va, ma
+        errs = NB.check(pid, key, items, model)
+        if not group and not model:
+            errs.append("Укажите имя группы для «Статистики Ozon»")
+        return {"errors": errs}
+    _no_busy()
+    return {"job": E.start_job("Новая партия", lambda pr: NB.create(pid, key, items, model, group,
+                                                                    bool(b.get("barcodes", True)), pr))}
+
+
 # ------------------------------------------------------------------ журнал
 def _entry_short(e):
     cnt = {}
@@ -498,6 +534,8 @@ ROUTES = {
     "/api/apply": api_apply,
     "/api/apply_many": api_apply_many,
     "/api/offers": api_offers,
+    "/api/newbatch/draft": api_newbatch_draft,
+    "/api/newbatch/create": api_newbatch_create,
     "/api/text/value": api_text_value,
     "/api/journal": api_journal,
     "/api/journal/get": api_journal_get,

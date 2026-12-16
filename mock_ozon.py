@@ -157,10 +157,12 @@ class MockOzon:
 
     def h_v3_product_info_list(self, b):
         ids = {int(x) for x in b.get("product_id") or []}
+        offs = {str(x) for x in b.get("offer_id") or []}
         out = [{"id": p["id"], "offer_id": p["offer_id"], "name": p["name"], "created_at": p["created_at"],
                 "sku": int(p["sku"]), "sources": [{"sku": int(p["sku"]), "source": "sds"}],
-                "description_category_id": p["description_category_id"], "type_id": p["type_id"]}
-               for p in self.state["products"] if p["id"] in ids]
+                "description_category_id": p["description_category_id"], "type_id": p["type_id"],
+                "vat": "0.22", "currency_code": "RUB", "is_archived": bool(p.get("archived"))}
+               for p in self.state["products"] if p["id"] in ids or p["offer_id"] in offs]
         return 200, {"items": out}
 
     def h_v1_description_category_tree(self, b):
@@ -220,6 +222,59 @@ class MockOzon:
         self.state["tasks"][str(tid)] = {"items": res, "polls": 0}
         self._save()
         return 200, {"task_id": tid}
+
+    def h_v3_product_import(self, b):
+        """Создание карточек: новый товар с новым ID и SKU; артикул не должен повторяться."""
+        self.state["task_seq"] += 1
+        tid = self.state["task_seq"]
+        byoffer = {p["offer_id"]: p for p in self.state["products"]}
+        res = []
+        for it in b.get("items") or []:
+            off = str(it.get("offer_id") or "")
+            if not off or off in byoffer:
+                res.append({"offer_id": off, "product_id": 0, "status": "failed",
+                            "errors": [{"code": "OFFER_ID_EXISTS", "message": "артикул уже используется"}]})
+                continue
+            if not it.get("price"):
+                res.append({"offer_id": off, "product_id": 0, "status": "failed",
+                            "errors": [{"code": "PRICE_REQUIRED", "message": "не указана цена"}]})
+                continue
+            new_id = max(p["id"] for p in self.state["products"]) + 1
+            attrs = []
+            for a in it.get("attributes") or []:
+                attrs.append({"id": int(a["id"]), "complex_id": 0, "values": [
+                    {"dictionary_value_id": int(v.get("dictionary_value_id") or 0),
+                     "value": DICT_BY_ID.get(int(v.get("dictionary_value_id") or 0)) or v.get("value") or ""}
+                    for v in a.get("values") or []]})
+            p = {"id": new_id, "offer_id": off, "name": it.get("name") or "", "sku": str(new_id + 1300000000),
+                 "description_category_id": int(it.get("description_category_id") or 0),
+                 "type_id": int(it.get("type_id") or 0), "created_at": _iso(datetime.now(timezone.utc)),
+                 "attributes": attrs, "images": it.get("images") or [], "barcode": "",
+                 "price": {"price": float(it["price"]), "old_price": float(it.get("old_price") or 0),
+                           "min_price": float(it.get("min_price") or 0), "net_price": 0.0}}
+            self.state["products"].append(p)
+            byoffer[off] = p
+            res.append({"offer_id": off, "product_id": new_id, "status": "imported", "errors": []})
+        self.state["tasks"][str(tid)] = {"items": res, "polls": 0}
+        self.state.setdefault("imports", []).append(b.get("items") or [])
+        self._save()
+        return 200, {"result": {"task_id": tid}}
+
+    def h_v1_barcode_generate(self, b):
+        ids = {int(x) for x in b.get("product_ids") or []}
+        for p in self.state["products"]:
+            if p["id"] in ids and not p.get("barcode"):
+                p["barcode"] = "OZN" + str(p["sku"])
+        self._save()
+        return 200, {"errors": []}
+
+    def h_v1_product_archive(self, b):
+        ids = {int(x) for x in b.get("product_id") or []}
+        for p in self.state["products"]:
+            if p["id"] in ids:
+                p["archived"] = True
+        self._save()
+        return 200, {"result": True}
 
     def h_v1_product_update_offer_id(self, b):
         byoffer = {p["offer_id"]: p for p in self.state["products"]}
