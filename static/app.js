@@ -548,7 +548,7 @@ async function openNewBatch() {
   let d;
   try { d = await api("/api/newbatch/draft", { key: VIEW.key }); } catch (e) { return toast(e.message, true); }
   const it = d.items.map((x) => ({ ...x, vol_t: x.vol ? x.vol.t : "", vol_id: x.vol ? x.vol.id : 0 }));
-  let model = d.model, group = d.group, barcodes = true, errs = [];
+  let model = d.model, group = d.group, errs = [];
   const src = `Партия ${d.source.n}${d.source.name ? " · " + d.source.name : ""} · ${d.source.count} шт`;
   for (;;) {
     const volSel = (x, i) => {
@@ -556,11 +556,10 @@ async function openNewBatch() {
       return `<select data-nv="${i}">${x.vol_t ? "" : '<option value="">— нет свободного —</option>'}${opts.map((c) => `<option value="${esc(c.t)}" data-id="${c.id || 0}" ${c.t === x.vol_t ? "selected" : ""}>${esc(c.t)}</option>`).join("")}</select>`;
     };
     const html = `<h3>Новая партия</h3>
-      <p class="muted">Копия: ${esc(src)}${d.demo ? " · <b>демо-магазин</b>" : ""}. Название, фото, описание, размеры и остальные характеристики — как у образца; штрихкод не копируется.</p>
+      <p class="muted">Копия: ${esc(src)}${d.demo ? " · <b>демо-магазин</b>" : ""}. Название, фото, описание, размеры и остальные характеристики — как у образца; штрихкод не копируется — Озон сразу создаёт новый.</p>
       <div class="nb-f">
         ${d.model_attr ? `<label><span>«${esc(d.model_attr.name)}» — одна на всю партию</span><input id="nbModel" value="${esc(model)}" maxlength="200" placeholder="${esc(d.old_model ? "было: " + d.old_model : "впишите модель")}"></label>` : `<div class="muted small">В категории нет «Названия модели»</div>`}
         <label><span>Группа в «Статистике Ozon»</span><input id="nbGroup" value="${esc(group)}" maxlength="100" placeholder="например 8сд"></label>
-        <label class="chk"><input type="checkbox" id="nbBar" ${barcodes ? "checked" : ""}> Создать штрихкоды Озона</label>
       </div>
       ${d.notes.length ? `<div class="banner warn">${d.notes.map(esc).join("<br>")}</div>` : ""}
       ${errs.length ? `<div class="banner err">${errs.map(esc).join("<br>")}</div>` : ""}
@@ -582,7 +581,6 @@ async function openNewBatch() {
       else if (ds.nv !== undefined) { it[ds.nv].vol_t = t.value; it[ds.nv].vol_id = +(t.selectedOptions[0] && t.selectedOptions[0].dataset.id || 0); }
       else if (t.id === "nbModel") model = t.value;
       else if (t.id === "nbGroup") group = t.value;
-      else if (t.id === "nbBar") barcodes = t.checked;
     };
     $("#nbGo").onclick = () => {
       const a = $("#nbA").value, b = $("#nbB").value;
@@ -592,7 +590,7 @@ async function openNewBatch() {
     const ok = await done;
     body.oninput = body.onchange = null;
     if (!ok) return;
-    const req = { key: VIEW.key, model, group, barcodes, items: it.map((x) => ({ src_pid: x.src_pid, new_offer: x.new_offer, vol_t: x.vol_t, vol_id: x.vol_id, price: x.price, old_price: x.old_price, min_price: x.min_price })) };
+    const req = { key: VIEW.key, model, group, items: it.map((x) => ({ src_pid: x.src_pid, new_offer: x.new_offer, vol_t: x.vol_t, vol_id: x.vol_id, price: x.price, old_price: x.old_price, min_price: x.min_price })) };
     try { errs = (await api("/api/newbatch/create", { ...req, check: true })).errors; } catch (e) { errs = [e.message]; }
     if (errs.length) continue;
     await runInModal("Создаю карточки новой партии…", () => api("/api/newbatch/create", req));
