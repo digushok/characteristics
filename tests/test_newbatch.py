@@ -1,0 +1,105 @@
+"""«+ Новая партия» (1.13.0): черновик, проверка, создание на демо-Озоне, группа для «Статистики», архив."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from collections import Counter
+
+os.environ.setdefault("OZON_CHARS_DATA", tempfile.mkdtemp())
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import engine as E  # noqa: E402
+import newbatch as NB  # noqa: E402
+import storage as ST  # noqa: E402
+
+KEY, ATTR, MODEL = "17028741:93229", 4383, 9048
+
+
+def _items(d):
+    return [{"src_pid": i["src_pid"], "new_offer": i["new_offer"], "vol_t": i["vol"]["t"], "vol_id": i["vol"]["id"],
+             "price": i["price"], "old_price": i["old_price"]} for i in d["items"]]
+
+
+class Numbers(unittest.TestCase):
+    def test_next_text(self):
+        self.assertEqual(NB.next_text("7сд-64", 7, set(), "-"), "8сд-64")
+        self.assertEqual(NB.next_text("SD07-128", 7, {"sd08-128"}, "-"), "SD09-128")
+        self.assertEqual(NB.next_text("EVO Plus 7сд", 7, set()), "EVO Plus 8сд")
+        self.assertEqual(NB.next_text("MSD-KIN-32G", None, set(), "-"), "MSD-KIN-32G-2")
+        self.assertEqual(NB.next_text("Model 3", None, set()), "Model 4")
+
+    def test_batch_number(self):
+        self.assertEqual(NB._batch_number({"name": "7сд"}, [], ["a-1"], set()), 7)
+        # автогруппа с датой — не номер, берём общий номер артикулов (не объём)
+        self.assertEqual(NB._batch_number({"name": "Карта памяти 03.12.2026"}, [], ["A12-32G", "A12-64G"], {32, 64}), 12)
+
+
+class Create(unittest.TestCase):
+    def setUp(self):
+        self.p = ST.new_profile("Демо НП", demo=True)
+        E.load_catalog(self.p["id"])
+
+    def test_draft_and_create(self):
+        pid = self.p["id"]
+        d = NB.draft(pid, KEY)
+        self.assertEqual(len(d["items"]), 7)
+        v = E.category_view(pid, KEY, ATTR)
+        used = {r["cur"]["k"] for r in v["rows"]}
+        vols = [i["vol"]["k"] for i in d["items"]]
+        self.assertEqual(len(set(vols)), 7)
+        self.assertFalse(set(vols) & used)                       # только свободные значения
+        offers = {p["offer_id"].lower() for p in E.catalog(pid)["products"]}
+        self.assertFalse({i["new_offer"].lower() for i in d["items"]} & offers)
+        self.assertEqual(NB.check(pid, KEY, [dict(x, vol_attr=ATTR, model_attr=MODEL) for x in _items(d)], "Kingmax 8"), [])
+        r = NB.create(pid, KEY, _items(d), "Kingmax 8", "8сд", True, lambda *a: None)
+        self.assertEqual((r["ok"], r["total"]), (7, 7))
+        v2 = E.category_view(pid, KEY, ATTR)
+        b = v2["batches"][0]
+        self.assertEqual((b["name"], b["count"]), ("8сд", 7))
+        new = [x for x in v2["rows"] if x["batch"] == b["id"]]
+        self.assertEqual(Counter(x["cur"]["k"] for x in new).most_common(1)[0][1], 1)
+        self.assertTrue(all(x["actual"]["k"] in {i["actual"].replace(" ", "|") for i in d["items"]} for x in new))
+        # модель — у всех новых; штрихкод не скопирован, а создан Озоном
+        demo = json.load(open(ST.shop_dir(pid, "demo_ozon.json"), encoding="utf-8"))
+        made = [p for p in demo["products"] if p["offer_id"] in {i["new_offer"] for i in d["items"]}]
+        self.assertEqual(len(made), 7)
+        for p in made:
+            m = [a for a in p["attributes"] if a["id"] == MODEL]
+            self.assertEqual(m[0]["values"][0]["value"], "Kingmax 8")
+            self.assertTrue(p["barcode"].startswith("OZN"))
+        self.assertTrue(all("barcode" not in it for it in demo["imports"][-1]))
+        # файл для «Статистики»
+        g = NB.load_groups()["items"]
+        self.assertEqual({x["group"] for x in g if x["profile"] == pid}, {"8сд"})
+        self.assertEqual({x["offer_id"] for x in g if x["profile"] == pid}, {i["new_offer"] for i in d["items"]})
+        # повторная проверка того же черновика — артикулы и объёмы уже заняты
+        errs = NB.check(pid, KEY, [dict(x, vol_attr=ATTR, model_attr=MODEL) for x in _items(d)], "Kingmax 8")
+        self.assertTrue(any("уже есть" in e for e in errs) and any("занят" in e for e in errs))
+        # следующая партия — от новой
+        d2 = NB.draft(pid, KEY)
+        self.assertEqual(d2["source"]["name"], "8сд")
+        self.assertEqual(d2["group"], "9сд")
+        self.assertEqual(d2["model"], "Kingmax 9")
+        # откат — в архив
+        a = E.rollback(pid, r["entry"], lambda *x: None)
+        self.assertEqual(a["ok"], 7)
+        v3 = E.category_view(pid, KEY, ATTR)
+        self.assertTrue(all(x["archived"] for x in v3["rows"] if x["pid"] in {y["pid"] for y in new}))
+        s = E.verify(pid, r["entry"], lambda *x: None)
+        self.assertEqual(s["same"], 7)
+
+    def test_check_errors(self):
+        pid = self.p["id"]
+        d = NB.draft(pid, KEY)
+        its = [dict(x, vol_attr=ATTR, model_attr=MODEL) for x in _items(d)]
+        its[1]["new_offer"] = its[0]["new_offer"]
+        its[2]["vol_t"] = its[3]["vol_t"]
+        its[4]["price"] = "abc"
+        its[5]["old_price"] = "1"
+        e = " | ".join(NB.check(pid, KEY, its, ""))
+        for part in ("повторяется в новой партии", "объём", "не число", "ниже зачёркнутой", "Название модели"):
+            self.assertIn(part, e)
+
+
+if __name__ == "__main__":
+    unittest.main()

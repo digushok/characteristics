@@ -565,10 +565,19 @@ def category_view(pid, key, attr_id, refresh_dict=False):
     stat = None
     if profile.get("demo") and not profile.get("ozon_data_db"):
         of, groups = VO.make_batches(brow, s, overrides)
+        bnames = cset.get("batch_names") or {}         # имена партий, созданных «+ Новая партия»
+        for g in groups:
+            if g["id"] in bnames:
+                g["name"] = bnames[g["id"]]
     else:
+        import newbatch
         sg, stat = SD.load(profile)
-        names = (sg or {}).get("names", {})
-        of, groups = VO.stat_batches(brow, {p["id"]: SD.key_of(sg, p) for p in prods})
+        names = dict((sg or {}).get("names", {}))
+        # карточки «+ Новая партия», которых «Статистика» ещё не собрала, — сразу своей партией с её именем
+        pend = newbatch.pending_keys(profile) if sg is not None else {}
+        for k in set(pend.values()):
+            names.setdefault(k, k)
+        of, groups = VO.stat_batches(brow, {p["id"]: SD.key_of(sg, p) or pend.get(p["id"]) for p in prods})
         for g in groups:
             g["name"] = names.get(g.get("key"), g.get("key") or "")
     real = [g for g in groups if g["id"] != VO.NO_BATCH]
@@ -963,6 +972,9 @@ def rollback(pid, eid, progress):
     e = ST.load_entry(pid, eid)
     if not e:
         raise OzonError("Нет такой записи журнала")
+    if e["attr_id"] == "create":                # «+ Новая партия»: откат — созданные карточки в архив
+        import newbatch
+        return newbatch.archive(pid, eid, progress)
     changes = [{"pid": it["pid"], "values": it["old"]} for it in e["items"] if it["status"] in ("ok", "pending")]
     attr = {"id": e["attr_id"], "name": e["attr_name"]}
     r = apply_changes(pid, e["key"], attr, changes, progress, kind="rollback", rollback_of=eid)
@@ -976,6 +988,9 @@ def verify(pid, eid, progress):
     e = ST.load_entry(pid, eid)
     if not e:
         raise OzonError("Нет такой записи журнала")
+    if e["attr_id"] == "create":
+        import newbatch
+        return newbatch.verify(pid, eid, progress)
     c = make_client(ST.get_profile(pid))
     ids = [it["pid"] for it in e["items"]]
     now = {}

@@ -637,3 +637,14 @@ thead.stuck th { background: var(--card, #fff); box-shadow: 0 1px 0 var(--line, 
   font: 600 11px/1 inherit; cursor: pointer; vertical-align: 1px; }
 .fold-q:hover { background: var(--line, #e2e5ec); color: var(--ink, #111); }
 .vt .bh .bfold { color: var(--ok, #15803d); }
+
+/* новая партия (1.13.0) */
+.nb-f { display: flex; flex-wrap: wrap; gap: 12px; margin: 10px 0; align-items: flex-end; }
+.nb-f label { display: flex; flex-direction: column; gap: 4px; flex: 1 1 220px; }
+.nb-f label > span { font-size: 12px; color: var(--muted); }
+.nb-f label.chk { flex-direction: row; align-items: center; flex: 0 0 auto; gap: 6px; white-space: nowrap; padding-bottom: 10px; }
+.nb-t td.pname { max-width: 300px; }
+.nb-t input[data-no] { min-width: 170px; }
+.nb-t input { width: 100%; min-width: 90px; }
+.nb-t input.num { min-width: 70px; max-width: 110px; }
+.nb-t select { min-width: 100px; }
