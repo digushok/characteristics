@@ -4,13 +4,12 @@
 Как считается черновик (всё можно поправить в окне перед созданием):
   • каждая карточка самой свежей партии → копия: то же название (там настоящий объём), фото, описание, размеры,
     вес, НДС, цены и все характеристики;
-  • артикул: в старом номер партии + 1 (номер — из имени группы «7сд», иначе общий для всех артикулов партии
-    номер), без повторов в магазине; не вышло — «-2» в конце;
+  • артикул: артикул прошлой партии + «0» (с 1.14.0; занят — ещё «0»), без повторов в магазине;
   • «Объем памяти» — первое свободное значение по точности (точный, та же цифра в другой единице, соседние
     числа): не занято ни одним товаром категории и другими копиями;
   • «Название модели» — у последней партии номер + 1 («EVO 7сд» → «EVO 8сд»), такой модели в магазине ещё нет;
   • группа «Статистики» — имя группы последней партии с номером + 1, иначе новая модель.
-Штрихкоды не копируются (иначе Озон склеит копию с прошлой партией) — по галочке Озон создаёт свои.
+Штрихкоды не копируются (иначе Озон склеит копию с прошлой партией) — Озон сразу создаёт свои (с 1.14.0 всегда).
 
 Связь со «Статистикой Ozon»: она только читает файл stat_groups.json в папке данных этой программы
 (артикул и ID товара → группа) и, когда соберёт новые карточки, кладёт их в эту группу как ручную. Пока она их
@@ -80,7 +79,7 @@ def common_number(texts, skip=()):
     return None
 
 
-def _free(make, taken, limit=200):
+def _free(make, taken, limit=50):
     """make(шаг) → текст; первый, которого нет в taken (без учёта регистра)."""
     for step in range(1, limit):
         t = make(step)
@@ -146,13 +145,13 @@ def draft(pid, key, vol_id=None, model_id=None):
     num = _batch_number(batch, [old_model] if old_model else [], offers, vols)
 
     taken_offers = {str(p["offer_id"]).strip().lower() for p in by.values()}
-    onum = num if num is not None and all(bump(o, num) is not None for o in offers) else common_number(offers, vols)
     base_used = {r["cur"]["k"] for r in vv["rows"] if r["cur"]["k"]}
     items, used_vals = [], set(base_used)
     notes = []
     # свободные объёмы раздаются от меньшего к большему; в окне — сверху самый большой, как в таблице товаров
     for r in sorted(rows, key=lambda r: VO.size(VO.parse(r["actual"]["t"])) if r["actual"] else 0):
-        new_offer = next_text(r["offer_id"], onum, taken_offers, tail="-")
+        # артикул по умолчанию (1.14.0, просьба пользователя): артикул прошлой партии + «0» (занят — ещё «0»)
+        new_offer = _free(lambda k, o=r["offer_id"].strip(): o + "0" * k, taken_offers)
         taken_offers.add(new_offer.lower())
         vol = None
         for i, rk, err in r["cands"]:
@@ -389,6 +388,9 @@ def create(pid, key, items, model, group, barcodes, progress):
     model_attr = next((a["id"] for a in attrs if E.is_model(a)), None)
     for it in items:
         it["vol_attr"], it["model_attr"] = vol_attr, model_attr
+    act = {int(p["id"]): VO.text_of(VO.parse(p["name"])) if VO.parse(p["name"]) else ""
+           for p in E.catalog(pid)["products"]}
+    vol = {it["new_offer"].strip(): it["vol_t"] for it in items}
     errs = check(pid, key, items, model)
     if errs:
         raise OzonError("Черновик не подходит: " + "; ".join(errs[:5]) + (f" и ещё {len(errs) - 5}" if len(errs) > 5 else ""))
@@ -462,7 +464,10 @@ def create(pid, key, items, model, group, barcodes, progress):
         ST.save_entry(pid, entry)
     ok = sum(1 for e in entry["items"] if e["status"] == "ok")
     progress(f"Готово: создано {ok} из {len(entry['items'])} карточек, группа «{group}»")
-    return {"entry": entry["id"], "ok": ok, "total": len(entry["items"])}
+    return {"entry": entry["id"], "ok": ok, "total": len(entry["items"]), "group": group,
+            "items": [{"offer_id": e["offer_id"], "product_id": e["pid"], "sku": e.get("sku") or "", "status": e["status"],
+                       "error": e["error"], "actual": act.get(e["src_pid"], ""), "vol": vol.get(e["offer_id"], "")}
+                      for e in entry["items"]]}
 
 
 def _barcodes(client, ids, progress):
@@ -587,3 +592,63 @@ def verify(pid, eid, progress):
             remember_group(ST.get_profile(pid), new, e["group"])
     progress(f"Есть в Озоне: {same} из {len(e['items'])}")
     return {"same": same, "total": len(e["items"])}
+
+
+# ------------------------------------------------------------------ команда из «Поставок» (1.14.0)
+def find_profile(client_id=None, shop=None):
+    """Магазин этой программы для запроса «Поставок»: по Client-Id (настоящий), иначе по id магазина."""
+    cid = str(client_id or "").strip()
+    profs = ST.load_profiles()["profiles"]
+    hit = [p for p in profs if cid and str(p.get("client_id") or "").strip() == cid and not p.get("demo")]
+    hit = hit or [p for p in profs if shop and p["id"] == shop]
+    if not hit:
+        raise OzonError(f"В «Характеристиках Ozon» нет магазина с Client-Id {cid or '—'} — добавьте его там")
+    return hit[0]
+
+
+def key_of_sku(pid, skus):
+    """Категория по SKU / артикулу / ID товара прошлой партии."""
+    want = {str(x).strip() for x in skus or [] if str(x).strip()}
+    for p in E.catalog(pid)["products"]:
+        if str(p.get("sku") or "") in want or str(p["id"]) in want or p["offer_id"] in want:
+            return E.cat_key(p)
+    raise OzonError("Товаров прошлой партии нет среди карточек «Характеристик» — нажмите там «Загрузить товары»")
+
+
+def ext_create(pid, skus, vols, prices, progress, reload=True):
+    """«Поставки» → новая партия по категории товаров skus: черновик по умолчанию (артикул + «0», свободные объёмы,
+    модель и группа + 1), только объёмы vols («64 ГБ»; пусто — все), цены prices {объём: цена} — если заданы.
+    Перед этим перечитывает товары из Озона (занятые объёмы и артикулы — свежие)."""
+    if reload:
+        with E.part(progress, 0.0, 0.4):
+            E.load_catalog(pid, progress)
+    key = key_of_sku(pid, skus)
+    d = draft(pid, key)
+    want = {VO.value_key(v) for v in vols or [] if VO.value_key(v)}
+    pr = {VO.value_key(k): v for k, v in (prices or {}).items()}
+    items = []
+    for it in d["items"]:
+        k = VO.value_key(it["actual"] or "")
+        if want and k not in want:
+            continue
+        if not it["vol"]:
+            raise OzonError(f"Для {it['actual']} нет свободного объёма — выберите вручную в «Характеристиках»")
+        items.append({"src_pid": it["src_pid"], "new_offer": it["new_offer"], "vol_t": it["vol"]["t"],
+                      "vol_id": it["vol"]["id"], "price": str(pr.get(k) or it["price"] or ""),
+                      "old_price": str(it["old_price"] or ""), "min_price": str(it["min_price"] or "")})
+    missing = want - {VO.value_key(it["actual"] or "") for it in d["items"]}
+    if missing:
+        raise OzonError("В прошлой партии нет объёмов: " + ", ".join(sorted(m.replace("|", " ") for m in missing)))
+    for it in items:                        # «0 ₽» Озон не примет, а зачёркнутая должна быть выше цены
+        try:
+            if it["old_price"] and float(it["old_price"]) <= float(it["price"]):
+                it["old_price"] = ""
+        except ValueError:
+            pass
+    with E.part(progress, 0.4 if reload else 0.0, 1.0):
+        # нет модели или имени группы у прошлой партии — берём одно для другого, иначе «Партия ДД.ММ.ГГГГ»
+        name = d["group"] or d["model"] or "Партия " + time.strftime("%d.%m.%Y")
+        model = (d["model"] or name) if d["model_attr"] else ""
+        r = create(pid, key, items, model, d["group"] or name, True, progress)
+    r.update(model=model, key=key, source=d["source"])
+    return r

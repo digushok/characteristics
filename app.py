@@ -398,7 +398,30 @@ def api_newbatch_create(b):
         return {"errors": errs}
     _no_busy()
     return {"job": E.start_job("Новая партия", lambda pr: NB.create(pid, key, items, model, group,
-                                                                    bool(b.get("barcodes", True)), pr))}
+                                                                    True, pr))}
+
+
+# ------------------------------------------------------------------ команды из «Поставок» (1.14.0)
+# На сервере «Поставки» и «Характеристики» в общей сети Docker «ozon» (server/compose.yml): http://characteristics:8775.
+def api_ext_ping(_):
+    return {"app": APP_ID, "version": VERSION}
+
+
+def api_ext_newbatch(b):
+    """Создать новую партию по прошлой: {client_id, skus (SKU прошлой партии), vols: ["64 ГБ"], prices: {"64 ГБ": 1999}}
+    → {job}. Ход и итог — /api/ext/job."""
+    p = NB.find_profile(b.get("client_id"), b.get("shop"))
+    _no_busy()
+    skus, vols, prices = list(b.get("skus") or []), list(b.get("vols") or []), dict(b.get("prices") or {})
+    return {"job": E.start_job("Новая партия из «Поставок»",
+                               lambda pr: NB.ext_create(p["id"], skus, vols, prices, pr, reload=b.get("reload", True)))}
+
+
+def api_ext_job(b):
+    j = E.JOBS.get(str(b.get("id") or ""))
+    if not j:
+        raise OzonError("Нет такой задачи (программа перезапускалась?)")
+    return {k: j.get(k) for k in ("id", "title", "state", "result", "error", "pct")} | {"log": j["log"][-20:]}
 
 
 # ------------------------------------------------------------------ журнал
@@ -536,6 +559,9 @@ ROUTES = {
     "/api/offers": api_offers,
     "/api/newbatch/draft": api_newbatch_draft,
     "/api/newbatch/create": api_newbatch_create,
+    "/api/ext/ping": api_ext_ping,
+    "/api/ext/newbatch": api_ext_newbatch,
+    "/api/ext/job": api_ext_job,
     "/api/text/value": api_text_value,
     "/api/journal": api_journal,
     "/api/journal/get": api_journal_get,

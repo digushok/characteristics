@@ -103,3 +103,29 @@ class Create(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FromPostavka(unittest.TestCase):
+    """1.14.0: артикул = прошлый + «0»; команда «Поставок» создаёт выбранные объёмы с их ценами."""
+    def test_ext_create(self):
+        p = ST.new_profile("Демо Поставки", demo=True)
+        E.load_catalog(p["id"])
+        d = NB.draft(p["id"], KEY)
+        self.assertTrue(all(i["new_offer"] == i["offer_id"] + "0" for i in d["items"]))
+        sku = d["items"][0]["src_sku"]
+        self.assertEqual(NB.find_profile("", p["id"])["id"], p["id"])
+        with self.assertRaises(Exception):
+            NB.find_profile("нет-такого", None)
+        r = NB.ext_create(p["id"], [sku], ["64 ГБ", "128 ГБ"], {"64 ГБ": 1999}, lambda *a: None)
+        self.assertEqual((r["ok"], r["total"]), (2, 2))
+        by = {i["actual"]: i for i in r["items"]}
+        self.assertEqual(set(by), {"64 ГБ", "128 ГБ"})
+        self.assertTrue(all(i["product_id"] and i["offer_id"].endswith("0") for i in r["items"]))
+        demo = json.load(open(ST.shop_dir(p["id"], "demo_ozon.json"), encoding="utf-8"))
+        sent = {x["offer_id"]: x for x in demo["imports"][-1]}
+        self.assertEqual(sent[by["64 ГБ"]["offer_id"]]["price"], "1999")
+        # артикул уже занят — ещё «0»
+        d2 = NB.draft(p["id"], KEY)
+        self.assertTrue(any(i["new_offer"].endswith("00") for i in d2["items"]))
+        with self.assertRaises(Exception):
+            NB.ext_create(p["id"], [sku], ["3 ГБ"], {}, lambda *a: None, reload=False)
