@@ -268,7 +268,7 @@ function renderView() {
   $("#onlyChTxt").textContent = text ? "Только изменения" : "Только изменения и повторы";
   $$("#selBar .vol-only").forEach((x) => x.classList.toggle("hidden", text));
   $$("#selBar .text-only").forEach((x) => x.classList.toggle("hidden", !text));
-  $("#viewSub").innerHTML = v.price ? esc(`«${v.attr.name}» · ${v.attr.id === -1 ? "цена без акций: выше неё Озон цену покупателю не поднимет" : "себестоимость товара в кабинете Озона"} · впишите число или выберите из ${fmt(v.dict_size)} уже есть в магазине · партий: ${nreal}`)
+  $("#viewSub").innerHTML = v.price ? esc(`«${v.attr.name}» · ${v.attr.id === -1 ? "цена без акций: выше неё Озон цену покупателю не поднимет" : "себестоимость товара в кабинете Озона"} · впишите число · партий: ${nreal}`)
     + (v.prices_loaded ? "" : ` · <span class="err-text">цены ещё не загружены — нажмите «↻ Обновить из Озона»</span>`) : esc(`«${v.attr.name}» · ${text ? `своё значение или из ${fmt(v.dict_size)} уже есть в магазине, повторы не проверяются` : v.attr.dictionary_id ? `значений в справочнике: ${fmt(v.dict_size)}` : "свободный ввод"} · партий: ${nreal}`)
     + (!v.price && v.rating && v.rating.state !== "ok" ? ` · <span class="muted">${esc(v.rating.note)}</span>` : "")
     + (st ? (st.error ? ` · <span class="err-text">партии не загружены: ${esc(st.error)}</span>` : ` · партии из «Статистики Ozon» (${esc(st.shop_name)})`) : " · партии по дате создания (демо)");
@@ -766,6 +766,8 @@ function openPicker(anchor, o) {
   const r = o.row;
   $("#pkTitle").textContent = r ? r.name : o.title || `Значение для выбранных: ${o.count} шт`;
   $("#pkQ").value = "";
+  $("#pkQ").placeholder = PK.view.price ? "Впишите цену, например 1299" : "Поиск или новое значение";
+  $("#pkQ").inputMode = PK.view.price ? "decimal" : "text";
   el.classList.remove("hidden");
   renderPicker();
   if (!matchMedia("(max-width: 700px)").matches) $("#pkQ").focus();
@@ -790,6 +792,12 @@ function renderPicker() {
   if (!PK) return;
   const q = $("#pkQ").value.replace(/\s+/g, " ").trim(), ql = q.toLowerCase();
   const V = PK.view, C = PK.ch, cnt = liveCount(V, C), r = PK.row;
+  if (V.price) {                     // цену только вписывают — без списка вариантов (1.16.1, просьба пользователя)
+    const keep = !q ? `<div class="pk-it pk-keep ${r && C[r.pid] === undefined ? "on" : ""}" data-keep="1"><b>${r ? `не менять${r.cur.t ? ` (сейчас ${esc(rub(r.cur.t))})` : " (сейчас пусто)"}` : "не менять — убрать выбор"}</b></div>` : "";
+    $("#pkList").innerHTML = (q ? `<div class="pk-it pk-add" data-add="1"><b>Цена ${esc(q)} ₽</b><span>Enter — поставить</span></div>` : `<div class="pk-more">Впишите цену в поле выше и нажмите Enter</div>`) + keep;
+    placePicker();
+    return;
+  }
   const cur = r ? (C[r.pid] !== undefined ? V.options[C[r.pid]].k : r.cur.k) : PK.cur || null;
   const list = V.options.map((o, i) => ({ o, i, n: cnt.get(o.k) || 0 }))
     .filter((x) => !ql || x.o.t.toLowerCase().includes(ql))
@@ -815,6 +823,14 @@ async function pickerAdd(t) {
   t = t.replace(/\s+/g, " ").trim();
   if (!t) return;
   const low = t.toLowerCase(), V = PK.view;
+  if (V.price) {                     // цена: проверить число и не запоминать в списке магазина
+    let r;
+    try { r = await api("/api/text/value", { attr_id: V.attr.id, t, on: false }); } catch (e) { return toast(e.message, true); }
+    let j = V.options.findIndex((o) => o.k === r.k);
+    if (j < 0) { V.options.push({ k: r.k, t: r.t, id: 0, n: 0, n_all: 0, own: true, r: null, rn: 0 }); j = V.options.length - 1; }
+    const p = PK; closePicker(); p.onPick(j);
+    return;
+  }
   let i = V.options.findIndex((o) => o.t.toLowerCase() === low);
   if (i < 0) {
     try {
@@ -833,6 +849,7 @@ $("#pkQ").addEventListener("keydown", (e) => {
   e.preventDefault();
   const first = $("#pkList .pk-add, #pkList [data-i]");
   if (!first) return;
+  if (PK && PK.view.price) return pickerAdd($("#pkQ").value);
   if (first.dataset.add) pickerAdd($("#pkQ").value);
   else { const p = PK; closePicker(); p.onPick(+first.dataset.i); }
 });
