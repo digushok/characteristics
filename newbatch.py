@@ -380,6 +380,11 @@ def pending_keys(profile):
     return out
 
 
+def _vol_size(t):
+    v = VO.parse(t or "")
+    return VO.size(v) if v else float("inf")
+
+
 def create(pid, key, items, model, group, barcodes, progress):
     """Создать карточки новой партии. items: [{src_pid, new_offer, vol_t, vol_id, price, old_price, min_price}]."""
     profile = ST.get_profile(pid)
@@ -391,6 +396,8 @@ def create(pid, key, items, model, group, barcodes, progress):
     act = {int(p["id"]): VO.text_of(VO.parse(p["name"])) if VO.parse(p["name"]) else ""
            for p in E.catalog(pid)["products"]}
     vol = {it["new_offer"].strip(): it["vol_t"] for it in items}
+    # карточки создаются от меньшего объёма к большему (1.16.0, просьба пользователя): 32 ГБ, 64 ГБ … 1 ТБ
+    items = sorted(items, key=lambda it: _vol_size(act.get(int(it["src_pid"])) or it.get("vol_t")))
     errs = check(pid, key, items, model)
     if errs:
         raise OzonError("Черновик не подходит: " + "; ".join(errs[:5]) + (f" и ещё {len(errs) - 5}" if len(errs) > 5 else ""))

@@ -9,6 +9,9 @@ const fmt = (n) => Number(n || 0).toLocaleString("ru-RU");
 let APP = { profile: null, profiles: [], catalog: null, server: false, shop: null };   // shop — магазин этой вкладки (X-Shop)
 let VIEW = null;          // категория: товары, варианты значений, партии, автоподбор
 let CH = {};              // ручные изменения: pid → индекс варианта
+// изменения других характеристик той же категории, ещё не записанные в Озон (1.16.0): «Изменить партию» заполняет сразу
+// объём и модель, а на экране одна характеристика. attr_id → {name, mode, dups, items: {pid: {k, t, id, name, cur, batch}}}
+let PEND = {};
 let SEL = new Set();      // выбранные товары
 let jobTimer = null;
 
@@ -98,7 +101,7 @@ async function loadState() {
 }
 $("#shopSel").onchange = async (e) => {
   await api("/api/profile/select", { id: e.target.value }); APP.shop = e.target.value;
-  VIEW = null; CH = {}; SEL.clear(); $("#viewCard").classList.add("hidden");
+  VIEW = null; CH = {}; PEND = {}; SEL.clear(); $("#viewCard").classList.add("hidden");
   await init();
 };
 
@@ -138,7 +141,7 @@ async function loadAttrs(refresh) {
     if (r.chosen) await loadView();
   } catch (e) { toast(e.message, true); $("#attrSel").innerHTML = `<option value="">${esc(e.message)}</option>`; }
 }
-$("#catSel").onchange = () => { CH = {}; SEL.clear(); loadAttrs(); };
+$("#catSel").onchange = () => { CH = {}; PEND = {}; SEL.clear(); loadAttrs(); };
 let ATTRS = null, ATTRS_ALL = false;
 // Меню «Характеристика»: сначала список из «Настроек» (по его порядку), остальные — по пункту «все характеристики»
 function renderAttrSel(chosen) {
@@ -153,6 +156,7 @@ function renderAttrSel(chosen) {
 }
 $("#attrSel").onchange = () => {
   if ($("#attrSel").value === "__all") { ATTRS_ALL = true; renderAttrSel(VIEW ? VIEW.attr.id : null); return; }
+  if (VIEW && !VIEW.price) pendSet(VIEW, VIEW.rows.map((r) => r.pid), CH);   // правки этой характеристики не теряются
   CH = {}; SEL.clear(); loadView();
 };
 $("#dictBtn").onclick = () => loadView(true);
@@ -168,6 +172,11 @@ async function loadView(refresh) {
     const ix = new Map(VIEW.options.map((o, i) => [o.k, i]));
     CH = {};
     for (const [p, k] of Object.entries(keep)) if (ix.has(k)) CH[p] = ix.get(k);
+    const pend = PEND[attr_id];        // заполнено раньше («Изменить партию» или другая характеристика) — снова на экран
+    if (pend) {
+      delete PEND[attr_id];
+      for (const [p, it] of Object.entries(pend.items)) { const i = optIndex(VIEW, it); if (i !== null && rowBy(p)) CH[p] = i; }
+    }
     // ручные изменения, которые уже совпали с текущим значением, не нужны
     for (const pid of Object.keys(CH)) { const r = rowBy(pid); if (!r || !isChange(r)) delete CH[pid]; }
     $("#dictBtn").textContent = VIEW.price ? "↻ Обновить цены" : "↻ Обновить справочник";
@@ -191,6 +200,39 @@ function isChangeV(V, C, r) {
   return o.k !== r.cur.k || (o.id && !r.cur.raw.some((v) => v.dictionary_value_id === o.id));
 }
 const finalOf = (r) => finalOfV(VIEW, CH, r);
+// индекс варианта по значению; своего значения текстовой характеристики в списке нет — добавляем
+function optIndex(V, it) {
+  const i = V.options.findIndex((o) => o.k === it.k);
+  if (i >= 0) return i;
+  if (V.mode !== "text") return null;
+  V.options.push({ k: it.k, t: it.t, id: 0, n: 0, n_all: 0, own: true, r: null, rn: 0 });
+  return V.options.length - 1;
+}
+// запомнить (до «Проверить и применить») изменения товаров pids характеристики экрана V; C — pid → индекс варианта
+function pendSet(V, pids, C) {
+  const aid = V.attr.id, P = PEND[aid] || { name: V.attr.name, mode: V.mode, items: {} };
+  for (const pid of pids) {
+    delete P.items[pid];
+    const r = V.rows.find((x) => String(x.pid) === String(pid));
+    if (!r || !isChangeV(V, C, r)) continue;
+    const f = finalOfV(V, C, r);
+    P.items[pid] = { k: f.k, t: f.t, id: f.id || 0, name: r.name, cur: r.cur.t, batch: r.batch };
+  }
+  if (V.mode === "vol") {        // повторы объёма с учётом всего заполненного
+    const all = {}; for (const [p, it] of Object.entries(P.items)) { const i = V.options.findIndex((o) => o.k === it.k); if (i >= 0) all[p] = i; }
+    const use = new Map();
+    for (const r of V.rows) { const k = finalOfV(V, all, r).k; if (k) use.set(k, (use.get(k) || 0) + 1); }
+    P.dups = V.rows.filter((r) => all[r.pid] !== undefined && (use.get(finalOfV(V, all, r).k) || 0) > 1).length;
+  }
+  if (Object.keys(P.items).length) PEND[aid] = P; else delete PEND[aid];
+}
+// C из ещё не записанного для характеристики V (кроме товаров skip)
+function pendC(V, skip) {
+  const C = {}, P = PEND[V.attr.id];
+  if (P) for (const [p, it] of Object.entries(P.items)) if (!skip.has(String(p))) { const i = optIndex(V, it); if (i !== null) C[p] = i; }
+  return C;
+}
+const pendList = () => Object.entries(PEND).filter(([aid, P]) => (!VIEW || +aid !== VIEW.attr.id) && Object.keys(P.items).length);
 const isChange = (r) => isChangeV(VIEW, CH, r);
 // рейтинг модели (= среднее арифметическое рейтингов всех её SKU): «★ 4,83 · 120 отз.»; null — у модели нет отзывов
 const fmtR = (x) => Number(x).toLocaleString("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 2 });
@@ -322,7 +364,12 @@ function renderSummary(use) {
   $("#kDup").textContent = isText() ? rows.filter((r) => !finalOf(r).t).length : rows.filter((r) => (use.get(finalOf(r).k) || []).length > 1).length;
   $("#kNever").textContent = rows.filter((r) => r.never).length;
   $("#kTotal").textContent = rows.length;
-  $("#applyBtn").disabled = !rows.some(isChange);
+  const pl = pendList(), pn = pl.reduce((a, [, P]) => a + Object.keys(P.items).length, 0);
+  $("#kPendBox").classList.toggle("hidden", !pn);
+  $("#kPend").textContent = pn;
+  $("#kPendL").textContent = "ещё заполнено: " + pl.map(([, P]) => `«${P.name}»`).join(", ");
+  $("#kPendBox").title = "Заполнено в «Изменить партию» или в другой характеристике — запишется вместе по «Проверить и применить»";
+  $("#applyBtn").disabled = !rows.some(isChange) && !pn;
   $("#selBar").classList.toggle("hidden", !SEL.size);
   $("#selCnt").textContent = `Выбрано: ${SEL.size}`;
 }
@@ -381,7 +428,7 @@ $("#autoBtn").onclick = () => {
   const n = Object.keys(CH).length;
   toast(n ? `Подобрано: изменится ${n} товаров. Проверьте и нажмите «Проверить и применить»` : "Всё уже в порядке — менять нечего");
 };
-$("#resetBtn").onclick = () => { CH = {}; renderView(); };
+$("#resetBtn").onclick = () => { CH = {}; PEND = {}; renderView(); };
 
 /* действия для выбранных */
 function sameNumberIn(r, unit, V) {
@@ -446,7 +493,8 @@ async function moveBatch(rows) {
 
 /* ---------------- партия целиком: объём и название модели ---------------- */
 // Окно у заголовка партии: объём (точный, та же цифра в МБ/ГБ/ТБ/КБ, ближайшее свободное) и модель — сразу для всех
-// товаров партии; ниже «было → станет» по каждому товару, затем одна запись (своя строка журнала у каждой характеристики).
+// товаров партии; ниже «было → станет» по каждому товару. «Заполнить» (1.16.0) только ставит значения в таблицу — в Озон
+// они уходят по «Проверить и применить» (своя строка журнала у каждой характеристики).
 let BE = null;
 const BE_VOL = [["keep", "не менять"], ["exact", "точный (как в названии)"], ["u:МБ", "та же цифра в МБ"], ["u:ГБ", "та же цифра в ГБ"],
   ["u:ТБ", "та же цифра в ТБ"], ["u:КБ", "та же цифра в КБ"], ["near", "ближайшее свободное"]];
@@ -467,7 +515,7 @@ async function openBatchEdit(bid) {
     </div>
     ${mv && mv.rating && !["ok", "demo"].includes(mv.rating.state) ? `<div class="muted small">${esc(mv.rating.note)}</div>` : ""}
     <div id="beSum"></div><div class="pv"><table class="grid pvt" id="beTbl"></table></div>`;
-  const done = modal(html, "Применить", { wide: true });
+  const done = modal(html, "Заполнить", { wide: true });
   if (vv) $("#beVol").onchange = (e) => { BE.vmode = e.target.value; beRender(); };
   if (mv) $("#beModel").onclick = (e) => openPicker(e.currentTarget, {
     view: mv, ch: {}, cur: BE.model !== null ? mv.options[BE.model].k : null, title: `Модель для всей партии: ${b.count} шт`,
@@ -476,20 +524,25 @@ async function openBatchEdit(bid) {
   beRender();
   const ok = await done;
   const st = beCalc(); BE = null; closePicker();
-  if (!ok || !st.n) return;
-  const parts = [];
-  if (st.vol) parts.push({ attr_id: st.vol.V.attr.id, changes: st.vol.rows.filter((r) => isChangeV(st.vol.V, st.vol.C, r)).map((r) => { const f = finalOfV(st.vol.V, st.vol.C, r); return { pid: r.pid, t: f.t, id: f.id || 0 }; }) });
-  if (st.mod) parts.push({ attr_id: st.mod.V.attr.id, changes: st.mod.rows.filter((r) => isChangeV(st.mod.V, st.mod.C, r)).map((r) => { const f = finalOfV(st.mod.V, st.mod.C, r); return { pid: r.pid, t: f.t, id: 0 }; }) });
-  await runInModal("Меняю партию…", () => api("/api/apply_many", { key: VIEW.key, parts: parts.filter((x) => x.changes.length) }));
-  for (const r of VIEW.rows) if (r.batch === bid) delete CH[r.pid];
-  await loadView();
+  if (!ok) return;
+  // в таблицу экрана — сразу, другая характеристика ждёт в PEND; в Озон — только по «Проверить и применить»
+  for (const x of [st.vol, st.mod]) {
+    if (!x) continue;
+    if (x.V === VIEW) for (const r of x.rows) { delete CH[r.pid]; if (isChangeV(x.V, x.C, r)) CH[r.pid] = x.C[r.pid]; }
+    else pendSet(x.V, x.rows.map((r) => r.pid), x.C);
+  }
+  OPENB.add(bid);
+  renderView();
+  toast(st.n ? `Партия заполнена: ${st.n} значений. Проверьте и нажмите «Проверить и применить»` : "В партии менять нечего");
 }
 function beCalc() {
   const out = { n: 0, miss: 0, dups: 0 };
   const inB = (r) => r.batch === BE.b.id && r.edit && !r.hidden;
   if (BE.vv) {
     const V = BE.vv, rows = V.rows.filter(inB), C = {};
-    if (V === VIEW) for (const [p, i] of Object.entries(CH)) if (!rows.some((r) => String(r.pid) === p)) C[p] = i;   // правки других партий на экране
+    const inRows = new Set(rows.map((r) => String(r.pid)));
+    if (V === VIEW) { for (const [p, i] of Object.entries(CH)) if (!inRows.has(p)) C[p] = i; }   // правки других партий на экране
+    else Object.assign(C, pendC(V, inRows));                                                    // и заполненные раньше
     const m = BE.vmode;
     if (m === "exact") rows.forEach((r) => { const c = r.cands.find((c) => c[1] === 0); c ? (C[r.pid] = c[0]) : out.miss++; });
     else if (m.startsWith("u:")) rows.forEach((r) => { const i = sameNumberIn(r, m.slice(2), V); i !== null ? (C[r.pid] = i) : out.miss++; });
@@ -537,8 +590,8 @@ function beRender() {
   $("#beTbl").innerHTML = h;
   $("#beSum").innerHTML = (st.miss ? `<div class="banner warn">У ${st.miss} товаров нет такого объёма в справочнике Озона — они не изменятся</div>` : "")
     + (st.dups ? `<div class="banner err">Будут повторы объёма у ${st.dups} товаров партии (с другими товарами категории)</div>` : "")
-    + `<p>Изменится значений: <b>${st.n}</b>. Названия товаров не меняются, старые значения сохранятся в журнале — можно «Откатить».</p>`;
-  $("#modalYes").textContent = st.n ? `Применить (${st.n})` : "Закрыть";
+    + `<p>Изменится значений: <b>${st.n}</b>. «Заполнить» только ставит значения в таблицу — в Озон они уйдут по «Проверить и применить». Названия товаров не меняются, старые значения сохранятся в журнале — можно «Откатить».</p>`;
+  $("#modalYes").textContent = st.n ? `Заполнить (${st.n})` : "Закрыть";
 }
 
 /* ---------------- новая партия (1.13.0) ---------------- */
@@ -641,26 +694,44 @@ async function openOffers(rows) {
 $("#applyBtn").onclick = async () => {
   const use = usage();
   const ch = VIEW.rows.filter(isChange);
-  if (!ch.length) return;
+  const pl = pendList();               // заполнено в «Изменить партию» для других характеристик
+  if (!ch.length && !pl.length) return;
   const dups = VIEW.rows.filter((r) => (use.get(finalOf(r).k) || []).length > 1);
   const batchN = new Map(VIEW.batches.map((b) => [b.id, b.n]));
-  let rowsHtml = "", lastB = null;
-  for (const r of ch) {
-    if (r.batch !== lastB) { rowsHtml += `<tr class="bh"><td colspan="4">${batchN.get(r.batch) ? "Партия " + batchN.get(r.batch) : "Без партии"}</td></tr>`; lastB = r.batch; }
-    const f = finalOf(r);
-    rowsHtml += `<tr><td class="pname" title="${esc(r.name)}">${esc(r.name)}</td><td class="old">${esc(r.cur.t || "—")}</td><td class="arrow">→</td><td class="new">${esc(f.t)}</td></tr>`;
-  }
-  const html = `<h3>Проверка перед записью</h3>
-    <p>Категория: <b>${esc($("#catSel").selectedOptions[0].textContent.split(" — ")[0])}</b> · характеристика <b>«${esc(VIEW.attr.name)}»</b>${APP.profile.demo ? " · <b>демо-магазин</b>" : ""}</p>
-    <p>Изменится товаров: <b>${ch.length}</b>. Названия товаров не меняются. Старые значения сохранятся в журнале — их можно вернуть кнопкой «Откатить».</p>
+  const tbl = (list) => {              // list: [{batch, name, cur, t}]
+    let h = "", lastB = null;
+    for (const x of list) {
+      if (x.batch !== lastB) { h += `<tr class="bh"><td colspan="4">${batchN.get(x.batch) ? "Партия " + batchN.get(x.batch) : "Без партии"}</td></tr>`; lastB = x.batch; }
+      h += `<tr><td class="pname" title="${esc(x.name)}">${esc(x.name)}</td><td class="old">${esc(x.cur || "—")}</td><td class="arrow">→</td><td class="new">${esc(x.t)}</td></tr>`;
+    }
+    return `<div class="pv"><table class="grid pvt">${h}</table></div>`;
+  };
+  const order = new Map(VIEW.rows.map((r, i) => [String(r.pid), i]));
+  const total = ch.length + pl.reduce((a, [, P]) => a + Object.keys(P.items).length, 0);
+  let html = `<h3>Проверка перед записью</h3>
+    <p>Категория: <b>${esc($("#catSel").selectedOptions[0].textContent.split(" — ")[0])}</b>${APP.profile.demo ? " · <b>демо-магазин</b>" : ""}</p>
+    <p>Изменится значений: <b>${total}</b>. Названия товаров не меняются. Старые значения сохранятся в журнале — их можно вернуть кнопкой «Откатить».</p>`;
+  if (ch.length) html += `<h4>«${esc(VIEW.attr.name)}» · ${ch.length} шт</h4>
     ${VIEW.price ? `<div class="banner">Цена меняется в кабинете Озона сразу${VIEW.attr.id === -1 ? ", она должна быть ниже зачёркнутой — иначе Озон её не примет. Озон разрешает менять цену товара не чаще 10 раз в час" : ""}.</div>`
       : isText() ? `<div class="banner">Повторы для этой характеристики не проверяются: одинаковое значение у нескольких товаров — это нормально.</div>`
       : dups.length ? `<div class="banner err">После применения останутся повторы у ${dups.length} товаров: ${esc([...new Set(dups.map((r) => finalOf(r).t))].join(", "))}</div>` : `<div class="banner">Повторов в категории не будет.</div>`}
-    <div class="pv"><table class="grid pvt">${rowsHtml}</table></div>`;
-  if (!(await modal(html, `Применить (${ch.length})`, { wide: true }))) return;
-  const changes = ch.map((r) => { const f = finalOf(r); return { pid: r.pid, t: f.t, id: f.id || 0 }; });
-  await runInModal("Меняю характеристики…", () => api("/api/apply", { key: VIEW.key, attr_id: VIEW.attr.id, changes }));
-  CH = {}; SEL.clear(); await loadView();
+    ${tbl(ch.map((r) => ({ batch: r.batch, name: r.name, cur: r.cur.t, t: finalOf(r).t })))}`;
+  for (const [, P] of pl) {
+    const items = Object.entries(P.items).sort((x, y) => (order.get(x[0]) ?? 1e9) - (order.get(y[0]) ?? 1e9)).map(([, it]) => it);
+    html += `<h4>«${esc(P.name)}» · ${items.length} шт</h4>
+      ${P.mode === "text" ? `<div class="banner">Повторы для этой характеристики не проверяются.</div>`
+        : P.dups ? `<div class="banner err">Будут повторы у ${P.dups} товаров</div>` : ""}
+      ${tbl(items)}`;
+  }
+  if (!(await modal(html, `Применить (${total})`, { wide: true }))) return;
+  const cur = ch.map((r) => { const f = finalOf(r); return { pid: r.pid, t: f.t, id: f.id || 0 }; });
+  if (!pl.length) await runInModal("Меняю характеристики…", () => api("/api/apply", { key: VIEW.key, attr_id: VIEW.attr.id, changes: cur }));
+  else {
+    const parts = (cur.length ? [{ attr_id: VIEW.attr.id, changes: cur }] : [])
+      .concat(pl.map(([aid, P]) => ({ attr_id: +aid, changes: Object.entries(P.items).map(([pid, it]) => ({ pid: +pid, t: it.t, id: P.mode === "text" ? 0 : it.id || 0 })) })));
+    await runInModal("Меняю характеристики…", () => api("/api/apply_many", { key: VIEW.key, parts }));
+  }
+  CH = {}; PEND = {}; SEL.clear(); await loadView();
 };
 
 /* окно с ходом выполнения; по окончании — итог и кнопка «Журнал» */
@@ -945,7 +1016,7 @@ $("#sCheck").onclick = async () => {
 };
 $("#shops").addEventListener("click", async (e) => {
   const pick = e.target.dataset.pick, del = e.target.dataset.del;
-  if (pick) { await api("/api/profile/select", { id: pick }); APP.shop = pick; VIEW = null; CH = {}; $("#viewCard").classList.add("hidden"); await init(); showTab("settings"); }
+  if (pick) { await api("/api/profile/select", { id: pick }); APP.shop = pick; VIEW = null; CH = {}; PEND = {}; $("#viewCard").classList.add("hidden"); await init(); showTab("settings"); }
   if (del) {
     const q = APP.profiles.find((x) => x.id === del);
     if (!(await modal(`<h3>Удалить магазин «${esc(q.name)}»?</h3><p>Ключ и настройки магазина будут удалены из программы. В Озоне ничего не изменится.</p>`, "Удалить"))) return;
