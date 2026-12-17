@@ -131,6 +131,19 @@ class FromPostavka(unittest.TestCase):
             NB.ext_create(p["id"], [sku], ["3 ГБ"], {}, lambda *a: None, reload=False)
 
 
+class AscendingCreate(unittest.TestCase):
+    """1.16.0: карточки новой партии создаются от меньшего объёма к большему (и в журнале, и в /v3/product/import)."""
+    def test_ascending(self):
+        p = ST.new_profile("Демо порядок", demo=True)
+        E.load_catalog(p["id"])
+        r = NB.ext_create(p["id"], [NB.draft(p["id"], KEY)["items"][0]["src_sku"]], [], {}, lambda *a: None, reload=False)
+        sizes = [NB._vol_size(i["actual"]) for i in r["items"]]
+        self.assertGreater(len(sizes), 2)
+        self.assertEqual(sizes, sorted(sizes))
+        demo = json.load(open(ST.shop_dir(p["id"], "demo_ozon.json"), encoding="utf-8"))
+        self.assertEqual([x["offer_id"] for x in demo["imports"][-1]], [i["offer_id"] for i in r["items"]])
+
+
 class TbAsGb(unittest.TestCase):
     """1.14.1: «Поставки» просят «1 ТБ», а в названии прошлой партии «1024 ГБ» — это один объём."""
     def test_tb_matches_gb(self):

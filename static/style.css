@@ -650,3 +650,4 @@ thead.stuck th { background: var(--card, #fff); box-shadow: 0 1px 0 var(--line, 
 .nb-t input { width: 100%; min-width: 90px; }
 .nb-t input.num { min-width: 70px; max-width: 110px; }
 .nb-t select { min-width: 100px; }
+.modal-box h4 { margin: 14px 0 6px; font-size: 15px; }
