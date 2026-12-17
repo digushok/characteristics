@@ -27,7 +27,9 @@ import storage as ST
 import volumes as VO
 from ozon_api import OzonError
 
-IMPORT_CHUNK = 100            # карточек в одном /v3/product/import
+# карточки уходят по одной и с паузой (1.16.2, просьба пользователя): так Озон создаёт их строго по возрастанию объёма
+IMPORT_CHUNK = 1              # карточек в одном /v3/product/import
+IMPORT_PAUSE = 15             # секунд между запросами на создание (после того, как прошлая карточка создана)
 BARCODE_CHUNK = 100           # товаров в одном /v1/barcode/generate
 PENDING_DAYS = 60             # сколько дней «Статистика» ищет новые карточки по файлу
 GROUPS_FILE = "stat_groups.json"
@@ -301,6 +303,9 @@ def _import(client, items, progress):
     res = {}
     for i in range(0, len(items), IMPORT_CHUNK):
         part = items[i:i + IMPORT_CHUNK]
+        if i:
+            E.tick(progress, f"Пауза {IMPORT_PAUSE} с перед следующей карточкой…", i, len(items))
+            client.sleep(IMPORT_PAUSE * client.speed)
         js = client.post("/v3/product/import", {"items": part})
         r = js.get("result") if isinstance(js, dict) else None
         task = (r or {}).get("task_id") if isinstance(r, dict) else None
