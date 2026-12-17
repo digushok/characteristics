@@ -67,7 +67,7 @@ class Create(unittest.TestCase):
             m = [a for a in p["attributes"] if a["id"] == MODEL]
             self.assertEqual(m[0]["values"][0]["value"], "Kingmax 8")
             self.assertTrue(p["barcode"].startswith("OZN"))
-        self.assertTrue(all("barcode" not in it for it in demo["imports"][-1]))
+        self.assertTrue(all("barcode" not in it for imp in demo["imports"] for it in imp))
         # файл для «Статистики»
         g = NB.load_groups()["items"]
         self.assertEqual({x["group"] for x in g if x["profile"] == pid}, {"8сд"})
@@ -122,7 +122,7 @@ class FromPostavka(unittest.TestCase):
         self.assertEqual(set(by), {"64 ГБ", "128 ГБ"})
         self.assertTrue(all(i["product_id"] and i["offer_id"].endswith("0") for i in r["items"]))
         demo = json.load(open(ST.shop_dir(p["id"], "demo_ozon.json"), encoding="utf-8"))
-        sent = {x["offer_id"]: x for x in demo["imports"][-1]}
+        sent = {x["offer_id"]: x for imp in demo["imports"] for x in imp}
         self.assertEqual(sent[by["64 ГБ"]["offer_id"]]["price"], "1999")
         # артикул уже занят — ещё «0»
         d2 = NB.draft(p["id"], KEY)
@@ -141,7 +141,9 @@ class AscendingCreate(unittest.TestCase):
         self.assertGreater(len(sizes), 2)
         self.assertEqual(sizes, sorted(sizes))
         demo = json.load(open(ST.shop_dir(p["id"], "demo_ozon.json"), encoding="utf-8"))
-        self.assertEqual([x["offer_id"] for x in demo["imports"][-1]], [i["offer_id"] for i in r["items"]])
+        n = len(r["items"])            # 1.16.2: по одной карточке на запрос, в том же порядке
+        self.assertTrue(all(len(imp) == 1 for imp in demo["imports"][-n:]))
+        self.assertEqual([imp[0]["offer_id"] for imp in demo["imports"][-n:]], [i["offer_id"] for i in r["items"]])
 
 
 class TbAsGb(unittest.TestCase):
