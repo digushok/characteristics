@@ -51,16 +51,41 @@ const dt = (s) => { if (!s) return ""; const d = new Date(s); return isNaN(d) ? 
 /* задача на сервере: ждём окончания, показываем журнал шагов */
 // Шкала задачи: проценты — по страницам товаров и ответам Озона, «осталось» — по скорости этой задачи.
 const clock = (s) => { s = Math.max(0, Math.round(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+// ===== Единая шкала прогресса — одинаковая во всех программах Ozon (стили .pg в style.css) =====
+// pgHtml({title, text, pct, elapsed, left, note, state, flat, stop}): pct — 0…100 или null (неизвестно: бегущая полоса);
+// elapsed/left — секунды; state — "ok" | "err"; note — строка под полосой вместо «прошло…»; stop — HTML ссылки «Остановить».
+const pgClock = (s) => { s = Math.max(0, Math.round(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0"); };
+const pgEsc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+function pgHtml(o) {
+  const known = o.pct != null && o.pct > 0 || o.state === "ok";
+  const pct = o.state === "ok" ? 100 : Math.max(0, Math.min(100, o.pct || 0));
+  const t = o.note != null ? o.note : o.elapsed == null ? "" : o.state === "ok" ? "заняло " + pgClock(o.elapsed)
+    : "прошло " + pgClock(o.elapsed) + (o.state === "err" ? "" : o.left != null && known ? " · осталось ~" + pgClock(o.left) : known && o.elapsed > 3 && pct >= 3 ? " · осталось ~" + pgClock(o.elapsed * (100 - pct) / pct) : "");   // ошибка — без «осталось»
+  return `<div class="pg${o.flat ? " flat" : ""}${o.state ? " " + o.state : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="100"${known ? ` aria-valuenow="${Math.floor(pct)}"` : ""}>
+    <div class="pg-h"><b>${pgEsc(o.title || "Работаю")}</b><span>${pgEsc(o.text || "")}</span>${known ? `<b class="pg-pct">${Math.floor(pct)}%</b>` : ""}${o.stop || ""}</div>
+    <div class="pg-bar${known ? "" : " indet"}"><i style="width:${known ? Math.max(1.5, pct).toFixed(1) : 34}%"></i></div>${t ? `<div class="pg-t">${pgEsc(t)}</div>` : ""}</div>`;
+}
+// pgWait(el, title, promise, text): ожидание одного ответа без счёта. Шкала появляется через 0,4 с (быстрый ответ — без мигания),
+// «прошло» идёт каждую секунду. Возвращает результат promise; содержимое el после — забота вызывающего.
+async function pgWait(el, title, promise, text) {
+  const el0 = typeof el === "string" ? document.querySelector(el) : el;
+  const t0 = Date.now();
+  const draw = () => {
+    if (!el0) return;
+    const h = pgHtml({ title, text, pct: null, elapsed: (Date.now() - t0) / 1000, flat: true });
+    el0.innerHTML = el0.tagName === "TABLE" ? `<tbody><tr><td>${h}</td></tr></tbody>` : h;      // в таблице — строкой
+  };
+  const show = setTimeout(draw, 400), tick = setInterval(() => { if (Date.now() - t0 > 400) draw(); }, 1000);
+  try { return await promise; } finally { clearTimeout(show); clearInterval(tick); }
+}
+// ===== конец единой шкалы =====
+// Шкала задачи на сервере — та же .pg; место — .pg-slot рядом с журналом шагов, заголовок — data-title.
 function showPct(box, j) {
-  const bar = box && box.querySelector(".progress");
-  if (!bar) return;
-  const pct = j.state === "done" ? 100 : j.pct || 0;
-  const i = bar.querySelector("i");
-  if (pct > 0) { i.classList.remove("indet"); i.style.width = Math.max(2, pct).toFixed(1) + "%"; }
-  let info = box.querySelector(".pct-info");
-  if (!info) { info = document.createElement("div"); info.className = "pct-info muted small"; bar.after(info); }
-  const left = j.state === "run" && pct >= 5 && j.elapsed > 2 ? " · осталось ~" + clock(j.elapsed * (100 - pct) / pct) : "";
-  info.textContent = (pct > 0 ? Math.floor(pct) + "% · " : "") + "прошло " + clock(j.elapsed) + left;
+  const slot = box && box.querySelector(".pg-slot");
+  if (!slot) return;
+  const last = (j.log || []).length ? j.log[j.log.length - 1] : "";
+  slot.innerHTML = pgHtml({ flat: true, title: slot.dataset.title || "Выполняю", text: j.state === "run" ? last : "",
+    pct: j.state === "done" ? 100 : j.pct || null, elapsed: j.elapsed, state: j.state === "done" ? "ok" : j.state === "error" ? "err" : "" });
 }
 function runJob(jid, logEl) {
   return new Promise((res, rej) => {
@@ -165,10 +190,10 @@ async function loadView(refresh) {
   const key = $("#catSel").value, attr_id = +$("#attrSel").value;
   if (!key || !attr_id) { VIEW = null; $("#viewCard").classList.add("hidden"); $("#bar").classList.add("hidden"); return; }
   try {
-    $("#viewSub").textContent = "Загружаю…";
+    $("#viewSub").textContent = "";
     // ручные изменения помним по значению: после перезагрузки номера вариантов могут сдвинуться
     const keep = VIEW && VIEW.attr.id === attr_id ? Object.fromEntries(Object.entries(CH).map(([p, i]) => [p, opt(i) && opt(i).k])) : {};
-    VIEW = await api("/api/category/view", { key, attr_id, refresh: !!refresh });
+    VIEW = await pgWait("#viewSub", refresh ? "Обновляю товары категории из Озона" : "Загружаю товары категории", api("/api/category/view", { key, attr_id, refresh: !!refresh }), $("#catSel").selectedOptions[0]?.textContent || "");
     const ix = new Map(VIEW.options.map((o, i) => [o.k, i]));
     CH = {};
     for (const [p, k] of Object.entries(keep)) if (ix.has(k)) CH[p] = ix.get(k);
@@ -737,12 +762,12 @@ $("#applyBtn").onclick = async () => {
 /* окно с ходом выполнения; по окончании — итог и кнопка «Журнал» */
 async function runInModal(title, start) {
   $(".modal-box").classList.add("wide");
-  $("#modalBody").innerHTML = `<h3>${esc(title)}</h3><div class="progress"><i style="width:100%" class="indet"></i></div><div class="log" id="mLog"></div>`;
+  $("#modalBody").innerHTML = `<h3>${esc(title)}</h3><div class="pg-slot" data-title="${esc(title)}">${pgHtml({ flat: true, title, pct: null })}</div><div class="log" id="mLog"></div>`;
   $("#modalYes").classList.add("hidden"); $("#modalNo").classList.add("hidden");
   $("#modal").classList.remove("hidden");
   let res = null, err = null;
   try { const { job } = await start(); res = await runJob(job, $("#mLog")); } catch (e) { err = e; }
-  const p = $("#modalBody .progress"); if (p) p.remove();
+  const p = $("#modalBody .pg-slot"); if (p) p.remove();
   const sum = err ? `<div class="banner err">${esc(err.message)}</div>`
     : res && res.total !== undefined ? `<div class="banner ${res.ok === res.total ? "" : "warn"}">Изменено ${res.ok} из ${res.total}${res.ok === res.total ? "" : " — подробности в журнале"}</div>`
     : res && res.same !== undefined ? `<div class="banner">Совпадает с Озоном: ${res.same} из ${res.total}</div>` : "";
@@ -1025,9 +1050,9 @@ $("#dbSave").onclick = async () => {
   } catch (e) { toast(e.message, true); }
 };
 $("#sCheck").onclick = async () => {
-  $("#sMsg").textContent = "Проверяю…";
+  $("#sMsg").textContent = "";
   try {
-    const r = await api("/api/check");
+    const r = await pgWait("#sMsg", "Проверяю ключ в Озоне", api("/api/check"));
     $("#sMsg").innerHTML = `<span class="good">Подключено.</span> Роли ключа: ${esc(r.roles.join(", ") || "—")}` + (r.expires_at ? `. Ключ действует до ${esc(String(r.expires_at).slice(0, 10).split("-").reverse().join("."))}` : "") + (r.missing.length ? `<div class="err-text">Ключу не хватает методов: ${esc(r.missing.join(", "))} — сделайте новый ключ с ролями из подсказки ниже (или Admin)</div>` : "");
   } catch (e) { $("#sMsg").innerHTML = `<span class="err-text">${esc(e.message)}</span>`; }
 };
@@ -1066,9 +1091,9 @@ $("#quitBtn").onclick = async () => {
 };
 
 async function checkUpdate(force, quiet) {
-  if (!quiet) $("#updRes").innerHTML = '<div class="upd">Проверяю…</div>';
   try {
-    const r = await api("/api/update", { force: !!force });
+    const ask = api("/api/update", { force: !!force });
+    const r = quiet ? await ask : await pgWait("#updRes", "Проверяю обновления", ask);
     const box = r.ok ? (r.newer
       ? `<div class="upd new"><b>Доступна версия ${esc(r.latest)}</b>${APP.server ? '<span class="muted">обновляется на сервере</span>' : `<a class="btn primary sm" href="${esc(r.url)}" target="_blank" rel="noopener">Скачать</a>`}<a class="link" href="${esc(r.page)}" target="_blank" rel="noopener">Что нового</a></div>`
       : `<div class="upd">У вас последняя версия (${esc(APP.version.version)})</div>`)
