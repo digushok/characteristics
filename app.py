@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import adalerts
 import engine as E
+import extprices as XP
 import newbatch as NB
 import statdb as SD
 import storage as ST
@@ -417,6 +418,15 @@ def api_ext_newbatch(b):
                                lambda pr: NB.ext_create(p["id"], skus, vols, prices, pr, reload=b.get("reload", True)))}
 
 
+def api_ext_prices(b):
+    """Поставить цены из вкладки «Цены»: {client_id, items: [{sku, from, to}]} → {job}. Ход и итог — /api/ext/job."""
+    p = NB.find_profile(b.get("client_id"), b.get("shop"))
+    items = list(b.get("items") or [])
+    XP.wanted(items)
+    _no_busy()
+    return {"job": E.start_job("Цены из «Поставок»", lambda pr: XP.apply(p["id"], items, pr))}
+
+
 def api_ext_job(b):
     j = E.JOBS.get(str(b.get("id") or ""))
     if not j:
@@ -561,6 +571,7 @@ ROUTES = {
     "/api/newbatch/create": api_newbatch_create,
     "/api/ext/ping": api_ext_ping,
     "/api/ext/newbatch": api_ext_newbatch,
+    "/api/ext/prices": api_ext_prices,
     "/api/ext/job": api_ext_job,
     "/api/text/value": api_text_value,
     "/api/journal": api_journal,
