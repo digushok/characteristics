@@ -51,6 +51,9 @@
   `overrides` + `batch_names`. У .exe на Windows файл до «Статистики» на сервере не доходит. В app.js — `openNewBatch`,
   `/api/newbatch/draft`, `/api/newbatch/create` (`check`). На настоящем Озоне не проверено. Тесты — `tests/test_newbatch.py`.
 
+- Остаток (2.2.0): `statdb.stocks`/`product_stocks` — «доступно» последнего снимка `snap_stock_cluster` минус заказы FBO после него
+  (как `pricing.stock_now` в «Поставках»); товара нет в снимке — 0 только при `dim_product.stock_fbo` = 0, иначе неизвестно.
+  Строка — `row["stock"]`, в app.js — `stockHtml`/`stockSum`. Тесты — `tests/test_stocks.py`.
 - Цены из «Поставок» (2.1.0): `/api/ext/prices` {client_id, items: [{sku, from, to}]} → `extprices.apply`: сверка с Озоном (`refuse`),
   `engine.apply_changes` («Предельная цена», журнал), чтение обратно. На настоящем Озоне не проверено.
 - Команда из «Поставок» (1.14.0): `/api/ext/newbatch` {client_id, skus прошлой партии, vols, prices} → `newbatch.ext_create`

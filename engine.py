@@ -447,6 +447,19 @@ def _demo_rating(k):
     return {"r": round(4.0 + (h % 100) / 100, 2), "n": 3 + h % 240} if h % 7 else {"r": None, "n": 0}
 
 
+def product_stocks(profile, prods):
+    """Остаток каждого товара на складах Озона (FBO) из «Статистики Ozon»; у демо без базы — выдуманный, но постоянный."""
+    if profile.get("demo") and not profile.get("ozon_data_db"):
+        out = {}
+        for p in prods:
+            h = int(hashlib.md5(str(p["id"]).encode()).hexdigest()[:6], 16)
+            a, b = (h % 90, h // 90 % 40) if h % 6 else (0, 0)
+            out[p["id"]] = {"q": a + b, "way": h % 50 if h % 4 == 0 else 0, "sold": 0, "at": "",
+                            "cl": [[n, q] for n, q in (("Москва", a), ("Казань", b)) if q]}
+        return out, {"state": "demo", "at": "", "note": "демо: остатки выдуманные"}
+    return SD.product_stocks(profile, prods)
+
+
 def model_ratings(pid, attr):
     """Рейтинг каждой модели магазина — среднее арифметическое рейтингов всех её SKU (у кого есть отзывы):
     {ключ: {r, n — отзывов всего, k — SKU с отзывами, m — SKU в модели}}, пояснение {state, note}."""
@@ -544,6 +557,7 @@ def category_view(pid, key, attr_id, refresh_dict=False):
         for v in dictionary(pid, key, attr, refresh_dict):
             vol = VO.parse(v["value"]) if not VO.value_key(v["value"]).startswith("txt:") else None
             add_opt(v["value"], v["id"], vol)
+    stock, sinfo = product_stocks(profile, prods)
     rows, brow = [], []
     aid = str(attr["id"])
     for p in prods:
@@ -554,7 +568,8 @@ def category_view(pid, key, attr_id, refresh_dict=False):
                "created_at": p.get("created_at") or "", "created": _ts(p.get("created_at")),
                "actual": {"k": VO.key_of(actual), "t": VO.text_of(actual)} if actual else None,
                "cur": {"t": ct, "k": VO.value_key(ct) if len(cur) <= 1 else "txt:" + ct.lower(), "raw": cur},
-               "never": bool(is_never(p, never)), "archived": p.get("archived", False)}
+               "never": bool(is_never(p, never)), "archived": p.get("archived", False),
+               "stock": stock.get(p["id"])}
         if not attr["dictionary_id"] and actual and not text:
             for v in VO.generate(actual, s):
                 add_opt(VO.text_of(v), 0, v)
@@ -638,7 +653,7 @@ def category_view(pid, key, attr_id, refresh_dict=False):
         "key": key, "attr": attr, "settings": s, "mode": "text" if text else "vol", "price": price,
         "prices_loaded": (not price) or any("prices" in p for p in prods),
         "options": [{k: o[k] for k in ("k", "t", "id", "n", "n_all", "own", "r", "rn", "rk", "rm") if k in o} for o in options],
-        "rating": rinfo,
+        "rating": rinfo, "stock": sinfo,
         "rows": out_rows, "batches": batches, "plan": {str(k): v for k, v in plan.items()},
         "dict_size": len(options) if attr["dictionary_id"] or text else None,
         "loaded_at": cat.get("loaded_at"), "stat": stat,
