@@ -13,6 +13,7 @@ import json
 import os
 import sqlite3
 import urllib.request
+from datetime import datetime, timedelta
 
 DEFAULT_DB = "/ozon_data/ozon.db"
 
@@ -180,3 +181,81 @@ def model_ratings(profile, sku_models):
                 n += c
         out[k] = {"r": round(sum(rs) / len(rs), 2) if rs else None, "n": n, "k": len(rs), "m": len(set(skus))}
     return out, {"state": "ok", "note": "рейтинг модели — среднее рейтингов всех её SKU, по отзывам из «Статистики Ozon»"}
+
+
+def _msk(ts):
+    """Время базы (UTC, «2026-12-24T05:10:00Z») → «24.12 08:10» по Москве; непонятное — пусто."""
+    try:
+        t = datetime.fromisoformat(str(ts or "")[:19].replace(" ", "T")) + timedelta(hours=3)
+    except ValueError:
+        return ""
+    return t.strftime("%d.%m %H:%M")
+
+
+def stocks(path, shop):
+    """Остатки FBO магазина на складах Озона — как stock_now в «Поставках» («Цены»): «доступно к продаже» последнего
+    снимка (snap_stock_cluster) минус заказы после него. В снимке товара нет: 0, если и по карточке 0 (распродан,
+    в архиве), иначе неизвестно — такого SKU в ответе нет.
+    → ({sku: {q, way — едет на склады, sold — вычтено заказов, at, cl: [[кластер, шт]]}}, {product_id: sku}, время снимка)."""
+    c = connect(path)
+    try:
+        last = (c.execute("SELECT MAX(date_msk) FROM snap_stock_cluster WHERE shop=?", (shop,)).fetchone()[0]
+                if _has_table(c, "snap_stock_cluster") else None)
+        if not last:
+            raise StatError("«Статистика Ozon» ещё не собрала остатки")
+        out, raw = {}, {}
+        for sku, name, at, a, w in c.execute(
+                "SELECT sku, cluster_name, MAX(snapshot_at), SUM(COALESCE(available, 0)), SUM(COALESCE(transit, 0) + "
+                "COALESCE(requested, 0) + COALESCE(replenishment, 0)) FROM snap_stock_cluster "
+                "WHERE shop=? AND date_msk=? GROUP BY sku, cluster_name", (shop, last)):
+            s = str(sku)
+            x = out.setdefault(s, {"q": 0, "way": 0, "sold": 0, "at": "", "cl": []})
+            x["q"] += int(a or 0)
+            x["way"] += int(w or 0)
+            raw[s] = max(raw.get(s, ""), str(at or ""))
+            if a:
+                x["cl"].append([name or "склад не указан", int(a)])
+        oldest = min((t for t in raw.values() if t), default="")
+        if oldest and _has_table(c, "hist_posting_item"):
+            # сутки запаса: день заказа — по Москве, время снимка — UTC
+            since = (datetime.fromisoformat(oldest[:10]) - timedelta(days=1)).strftime("%Y-%m-%d")
+            for sku, ts, n in c.execute(
+                    "SELECT sku, created_at, quantity FROM hist_posting_item WHERE shop=? AND scheme='FBO' "
+                    "AND date_msk>=? AND COALESCE(status, '')<>'cancelled'", (shop, since)):
+                s = str(sku)
+                if raw.get(s) and str(ts or "")[:19] >= raw[s][:19]:
+                    take = min(out[s]["q"], int(n or 0))
+                    out[s]["q"] -= take
+                    out[s]["sold"] += take
+        for s, x in out.items():
+            x["at"] = _msk(raw[s])
+            x["cl"].sort(key=lambda y: (-y[1], y[0]))
+        by_pid = {}
+        cols = _columns(c, "dim_product")
+        if {"product_id", "sku"} <= cols:
+            for pid, sku, n in c.execute(
+                    f"SELECT product_id, sku, {'stock_fbo' if 'stock_fbo' in cols else 'NULL'} FROM dim_product "
+                    "WHERE shop=? AND sku IS NOT NULL", (shop,)):
+                by_pid[str(pid)] = str(sku)
+                if n == 0 and str(sku) not in out:
+                    out[str(sku)] = {"q": 0, "way": 0, "sold": 0, "at": "", "cl": []}
+        return out, by_pid, _msk(max(raw.values(), default=""))
+    except sqlite3.Error as e:
+        raise StatError(f"остатки в базе «Статистики Ozon» не читаются: {e}")
+    finally:
+        c.close()
+
+
+def product_stocks(profile, prods):
+    """Остатки товаров [{id, sku}]: ({product_id: остаток}, {"state": ok|error, "at", "note"}). Неизвестный — без записи."""
+    try:
+        path = db_path(profile)
+        st, by_pid, at = stocks(path, pick_shop(path, profile)[0])
+    except StatError as e:
+        return {}, {"state": "error", "at": "", "note": str(e)}
+    out = {}
+    for p in prods:
+        x = st.get(str(p.get("sku") or "")) or st.get(by_pid.get(str(p["id"]), ""))
+        if x:
+            out[p["id"]] = x
+    return out, {"state": "ok", "at": at, "note": ""}

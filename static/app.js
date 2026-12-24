@@ -267,6 +267,20 @@ function rateHtml(o, V) {
   const tip = `Рейтинг модели — среднее рейтингов всех её SKU: с отзывами ${o.rk || 0} из ${o.rm || 0}, отзывов ${o.rn || 0}`;
   return o.r ? `<span class="rate" title="${esc(tip)}">★ ${fmtR(o.r)} · ${fmt(o.rn)} отз.</span>` : `<span class="rate none" title="${esc(tip)}">нет отзывов</span>`;
 }
+// остаток на складах Озона (FBO): последний снимок «Статистики» минус заказы после него; null — неизвестно
+function stockHtml(x) {
+  if (!x) return `<span class="muted" title="${esc(VIEW.stock.note || "«Статистика Ozon» не знает остаток этого товара")}">—</span>`;
+  const tip = [x.cl.length ? `По складам${x.at ? ` на ${x.at}` : ""}:\n` + x.cl.map(([n, q]) => `${n} — ${fmt(q)}`).join("\n") : "На складах Озона нет",
+    x.sold ? `Продано после этого: ${fmt(x.sold)}` : "", x.way ? `Ещё едет на склады: ${fmt(x.way)}` : ""].filter(Boolean).join("\n");
+  return `<span class="${x.q ? "" : "zero"}" title="${esc(tip)}">${fmt(x.q)}</span>${x.way ? `<div class="way" title="${esc(tip)}">+${fmt(x.way)} в пути</div>` : ""}`;
+}
+// остаток всей партии — по всем её товарам, даже если поиск показывает часть
+function stockSum(rows) {
+  const known = rows.filter((r) => r.stock);
+  if (!known.length) return "";
+  const miss = rows.length - known.length;
+  return ` · остаток ${fmt(known.reduce((a, r) => a + r.stock.q, 0))} шт${miss ? ` (у ${miss} неизвестен)` : ""}`;
+}
 const optByK = (V, k) => k ? V.options.find((o) => o.k === k) : null;
 function usage() {               // ключ значения → товары, у которых оно будет
   const m = new Map();
@@ -296,9 +310,10 @@ function renderView() {
   $("#viewSub").innerHTML = v.price ? esc(`«${v.attr.name}» · ${v.attr.id === -1 ? "цена без акций: выше неё Озон цену покупателю не поднимет" : "себестоимость товара в кабинете Озона"} · впишите число · партий: ${nreal}`)
     + (v.prices_loaded ? "" : ` · <span class="err-text">цены ещё не загружены — нажмите «↻ Обновить из Озона»</span>`) : esc(`«${v.attr.name}» · ${text ? `своё значение или из ${fmt(v.dict_size)} уже есть в магазине, повторы не проверяются` : v.attr.dictionary_id ? `значений в справочнике: ${fmt(v.dict_size)}` : "свободный ввод"} · партий: ${nreal}`)
     + (!v.price && v.rating && v.rating.state !== "ok" ? ` · <span class="muted">${esc(v.rating.note)}</span>` : "")
-    + (st ? (st.error ? ` · <span class="err-text">партии не загружены: ${esc(st.error)}</span>` : ` · партии из «Статистики Ozon» (${esc(st.shop_name)})`) : " · партии по дате создания (демо)");
+    + (st ? (st.error ? ` · <span class="err-text">партии не загружены: ${esc(st.error)}</span>` : ` · партии из «Статистики Ozon» (${esc(st.shop_name)})`) : " · партии по дате создания (демо)")
+    + (v.stock.state === "error" ? (st && st.error ? "" : ` · <span class="err-text">остатки не загружены: ${esc(v.stock.note)}</span>`) : v.stock.at ? ` · остатки на ${esc(v.stock.at)}` : "");
   $("#moveBulk").classList.toggle("hidden", !!st || text);
-  let html = `<thead><tr><th class="ck"><input type="checkbox" id="ckAll"></th><th>Товар</th><th style="width:90px">Объём</th><th style="width:110px">Сейчас</th><th style="width:${text ? 300 : 240}px">Станет</th><th style="width:220px">Статус</th></tr></thead>`;
+  let html = `<thead><tr><th class="ck"><input type="checkbox" id="ckAll"></th><th>Товар</th><th style="width:90px">Объём</th><th style="width:90px" title="Доступно к продаже на складах Озона (FBO)">Остаток</th><th style="width:110px">Сейчас</th><th style="width:${text ? 300 : 240}px">Станет</th><th style="width:220px">Статус</th></tr></thead>`;
   const byBatch = new Map(v.batches.map((b) => [b.id, []]));
   for (const r of v.rows) { if (!byBatch.has(r.batch)) byBatch.set(r.batch, []); byBatch.get(r.batch).push(r); }
   let shown = 0;
@@ -315,13 +330,13 @@ function renderView() {
     // партия без повторов и без правок свёрнута: сразу видно, где проблема (поиск разворачивает всё)
     const clean = !text && !q && rows.every((r) => !isChange(r) && (r.never || r.nobatch || (r.actual && r.cands.length)) && !(use.get(finalOf(r).k) || []).some((x) => x.pid !== r.pid));
     const folded = clean && !OPENB.has(b.id);
-    html += `<tbody><tr class="bh"><td class="ck"><input type="checkbox" data-bsel="${esc(b.id)}" ${allSel ? "checked" : ""}></td><td colspan="5">${b.none ? `Без партии<span class="muted">${text ? "нет в «Статистике Ozon»" : "нет в «Статистике Ozon» — не меняются, пока она их не соберёт"} · ${b.count} шт</span>` : `Партия ${b.n}${b.name ? ` · ${esc(b.name)}` : ""}<span class="muted">${b.from === b.date ? b.date : b.from + " – " + b.date} · ${b.count} шт</span>${bi === 0 && !b.none ? '<span class="tag">самая свежая</span>' : ""}${b.manual ? '<span class="chip plain">своя</span>' : ""}<span class="vols">${esc(b.vols.join(" · "))}</span>`}${bi === 0 && !b.none && APP.volId && !b.hidden ? `<button class="btn primary sm bnew" data-bnew="1" title="Копии карточек этой партии: новые артикулы, свободные объёмы, новая модель и своя группа в «Статистике Ozon»">+ Новая партия…</button>` : ""}${!b.none && (APP.volId || APP.modelId) ? `<button class="btn soft sm bedit" data-bedit="${esc(b.id)}" title="Объём и название модели сразу для всех товаров партии">Изменить партию…</button>` : ""}${clean ? `<button class="btn ghost sm bfold" data-bfold="${esc(b.id)}" title="${folded ? "Показать товары партии" : "Свернуть партию"}">${folded ? `✓ без повторов · показать ${rows.length} шт ▾` : "свернуть ▴"}</button>` : ""}<button class="btn ghost sm bhide" data-bhide="${esc(b.id)}" title="Убрать партию с этой страницы: её товары не меняются, а их значения считаются занятыми">Скрыть партию</button></td></tr>`;
+    html += `<tbody><tr class="bh"><td class="ck"><input type="checkbox" data-bsel="${esc(b.id)}" ${allSel ? "checked" : ""}></td><td colspan="6">${b.none ? `Без партии<span class="muted">${text ? "нет в «Статистике Ozon»" : "нет в «Статистике Ozon» — не меняются, пока она их не соберёт"} · ${b.count} шт${stockSum(byBatch.get(b.id))}</span>` : `Партия ${b.n}${b.name ? ` · ${esc(b.name)}` : ""}<span class="muted">${b.from === b.date ? b.date : b.from + " – " + b.date} · ${b.count} шт${stockSum(byBatch.get(b.id))}</span>${bi === 0 && !b.none ? '<span class="tag">самая свежая</span>' : ""}${b.manual ? '<span class="chip plain">своя</span>' : ""}<span class="vols">${esc(b.vols.join(" · "))}</span>`}${bi === 0 && !b.none && APP.volId && !b.hidden ? `<button class="btn primary sm bnew" data-bnew="1" title="Копии карточек этой партии: новые артикулы, свободные объёмы, новая модель и своя группа в «Статистике Ozon»">+ Новая партия…</button>` : ""}${!b.none && (APP.volId || APP.modelId) ? `<button class="btn soft sm bedit" data-bedit="${esc(b.id)}" title="Объём и название модели сразу для всех товаров партии">Изменить партию…</button>` : ""}${clean ? `<button class="btn ghost sm bfold" data-bfold="${esc(b.id)}" title="${folded ? "Показать товары партии" : "Свернуть партию"}">${folded ? `✓ без повторов · показать ${rows.length} шт ▾` : "свернуть ▴"}</button>` : ""}<button class="btn ghost sm bhide" data-bhide="${esc(b.id)}" title="Убрать партию с этой страницы: её товары не меняются, а их значения считаются занятыми">Скрыть партию</button></td></tr>`;
     if (!folded) for (const r of rows) html += rowHtml(r, use);
     html += `</tbody>`;
   });
   const hid = v.batches.filter((b) => b.hidden);
-  if (hid.length) html += `<tbody><tr class="hidrow"><td></td><td colspan="5"><span class="muted">Скрытые партии (не меняются, их значения заняты):</span> ${hid.map((b) => `<span class="hidb">${b.none ? "Без партии" : `Партия ${b.n}${b.name ? ` · ${esc(b.name)}` : ""}`} · ${b.count} шт <button class="btn ghost sm" data-bshow="${esc(b.id)}">Показать</button></span>`).join(" ")}</td></tr></tbody>`;
-  if (!shown) html += `<tbody><tr class="empty"><td colspan="6">${q || only ? "Ничего не найдено" : "В категории нет товаров"}</td></tr></tbody>`;
+  if (hid.length) html += `<tbody><tr class="hidrow"><td></td><td colspan="6"><span class="muted">Скрытые партии (не меняются, их значения заняты):</span> ${hid.map((b) => `<span class="hidb">${b.none ? "Без партии" : `Партия ${b.n}${b.name ? ` · ${esc(b.name)}` : ""}`} · ${b.count} шт <button class="btn ghost sm" data-bshow="${esc(b.id)}">Показать</button></span>`).join(" ")}</td></tr></tbody>`;
+  if (!shown) html += `<tbody><tr class="empty"><td colspan="7">${q || only ? "Ничего не найдено" : "В категории нет товаров"}</td></tr></tbody>`;
   $("#vt").innerHTML = html;
   renderSummary(use);
 }
@@ -361,6 +376,7 @@ function rowHtml(r, use) {
     <td class="ck"><input type="checkbox" data-sel="${r.pid}" ${SEL.has(r.pid) ? "checked" : ""}></td>
     <td class="nm"><div class="pname" title="${esc(r.name)}">${esc(r.name)}</div><div class="ids">SKU ${esc(r.sku || "—")} · <span class="offer" data-offer="${r.pid}" title="Изменить артикул">${esc(r.offer_id)} ✎</span> · создан ${esc(dt(r.created_at))}</div></td>
     <td class="vol" data-l="Объём">${r.actual ? esc(r.actual.t) : '<span class="muted">?</span>'}</td>
+    <td class="stk" data-l="Остаток">${stockHtml(r.stock)}</td>
     <td class="cur ${dup && !ch ? "dup" : ""}" data-l="Сейчас">${esc(r.cur.t || "—")}</td>
     <td class="nw" data-l="Станет">${sel}</td>
     <td class="st" data-l="Статус">${st}</td></tr>`;
@@ -377,6 +393,7 @@ function rowHtmlText(r, ch) {
     <td class="ck"><input type="checkbox" data-sel="${r.pid}" ${SEL.has(r.pid) ? "checked" : ""}></td>
     <td class="nm"><div class="pname" title="${esc(r.name)}">${esc(r.name)}</div><div class="ids">SKU ${esc(r.sku || "—")} · <span class="offer" data-offer="${r.pid}" title="Изменить артикул">${esc(r.offer_id)} ✎</span> · создан ${esc(dt(r.created_at))}</div></td>
     <td class="vol" data-l="Объём">${r.actual ? esc(r.actual.t) : ""}</td>
+    <td class="stk" data-l="Остаток">${stockHtml(r.stock)}</td>
     <td class="cur cur-t" data-l="Сейчас">${esc(rub(r.cur.t) || "—")}${r.cur.t ? `<div>${rateHtml(optByK(VIEW, r.cur.k))}</div>` : ""}</td>
     <td class="nw" data-l="Станет">${sel}</td>
     <td class="st" data-l="Статус">${st}</td></tr>`;
