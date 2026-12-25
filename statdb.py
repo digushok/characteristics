@@ -14,6 +14,7 @@ import os
 import sqlite3
 import urllib.request
 from datetime import datetime, timedelta
+from statistics import median
 
 DEFAULT_DB = "/ozon_data/ozon.db"
 
@@ -259,3 +260,76 @@ def product_stocks(profile, prods):
         if x:
             out[p["id"]] = x
     return out, {"state": "ok", "at": at, "note": ""}
+
+
+# цена покупателя: по последним заказам с той же ценой продавца, что у самого свежего
+BUYER_ORDERS = 10           # не больше стольких заказов
+BUYER_HOURS = 24            # и не раньше, чем за столько часов до самого свежего
+BUYER_NEAR = 3              # заказов Москва→Москва и СПб→СПб, начиная с которых берём только их
+FOREIGN = ("беларус", "казахстан", "алмат", "астан", "армени", "узбек", "ташкент", "ереван", "минск")
+
+
+def buyer_prices(path, shop):
+    """Сколько платит покупатель: медиана «Оплачено покупателем» по последним заказам FBO без отмен и заказов за 1 ₽.
+    Берутся только заказы с той ценой продавца, что у самого свежего (после смены цены старые не мешают);
+    заграница не в счёт, а если есть хотя бы 3 заказа Москва→Москва или СПб→СПб — только они.
+    → ({sku: {p — ₽, seller — цена продавца, n — заказов, near — из них по Москве и СПб, at}}, {product_id: sku})."""
+    c = connect(path)
+    try:
+        if not (_has_table(c, "hist_posting_item")
+                and {"customer_price", "price", "created_at", "posting_number"} <= _columns(c, "hist_posting_item")):
+            raise StatError("в базе «Статистики Ozon» нет цен покупателя — обновите её")
+        last = c.execute("SELECT MAX(date_msk) FROM hist_posting_item WHERE shop=? AND customer_price>0", (shop,)).fetchone()[0]
+        if not last:
+            return {}, {}
+        since = (datetime.fromisoformat(last[:10]) - timedelta(days=30)).strftime("%Y-%m-%d")
+        post = _has_table(c, "hist_posting") and {"posting_number", "status", "cluster_from", "cluster_to"} <= _columns(c, "hist_posting")
+        join = ("LEFT JOIN hist_posting p ON p.shop=i.shop AND p.posting_number=i.posting_number" if post else "")
+        cols = "COALESCE(p.cluster_from, ''), COALESCE(p.cluster_to, ''), COALESCE(p.status, '')" if post else "'', '', ''"
+        per = {}
+        for sku, ts, price, paid, st, fr, to, pst in c.execute(
+                f"SELECT i.sku, i.created_at, i.price, i.customer_price, COALESCE(i.status, ''), {cols} "
+                f"FROM hist_posting_item i {join} WHERE i.shop=? AND i.scheme='FBO' AND i.date_msk>=? "
+                "AND i.customer_price>1.5 AND i.price>1.5", (shop, since)):
+            fr, to = fr.lower(), to.lower()
+            if "cancelled" in (st, pst) or any(x in to for x in FOREIGN):
+                continue
+            try:
+                t = datetime.fromisoformat(str(ts)[:19].replace(" ", "T"))
+            except ValueError:
+                continue
+            near = fr == to and ("москва" in to or "санкт" in to)
+            per.setdefault(str(sku), []).append((t, float(price), float(paid), near))
+        out = {}
+        for sku, rows in per.items():
+            rows.sort(reverse=True)
+            newest, seller = rows[0][0], rows[0][1]
+            same = [r for r in rows if r[1] == seller and newest - r[0] <= timedelta(hours=BUYER_HOURS)]
+            near = [r for r in same if r[3]]
+            use = (near if len(near) >= BUYER_NEAR else same)[:BUYER_ORDERS]
+            out[sku] = {"p": round(median(r[2] for r in use)), "seller": round(seller), "n": len(use),
+                        "near": sum(1 for r in use if r[3]), "at": _msk(newest.isoformat())}
+        by_pid = {}
+        if _has_table(c, "dim_product") and {"product_id", "sku"} <= _columns(c, "dim_product"):
+            by_pid = {str(pid): str(sku) for pid, sku in c.execute(
+                "SELECT product_id, sku FROM dim_product WHERE shop=? AND sku IS NOT NULL", (shop,))}
+        return out, by_pid
+    except sqlite3.Error as e:
+        raise StatError(f"цены покупателя в базе «Статистики Ozon» не читаются: {e}")
+    finally:
+        c.close()
+
+
+def product_buyer_prices(profile, prods):
+    """Цена покупателя товаров [{id, sku}]: ({product_id: цена}, {"state": ok|error, "note"}). Не было заказов — без записи."""
+    try:
+        path = db_path(profile)
+        got, by_pid = buyer_prices(path, pick_shop(path, profile)[0])
+    except StatError as e:
+        return {}, {"state": "error", "note": str(e)}
+    out = {}
+    for p in prods:
+        x = got.get(str(p.get("sku") or "")) or got.get(by_pid.get(str(p["id"]), ""))
+        if x:
+            out[p["id"]] = x
+    return out, {"state": "ok", "note": ""}

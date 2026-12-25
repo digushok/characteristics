@@ -460,6 +460,19 @@ def product_stocks(profile, prods):
     return SD.product_stocks(profile, prods)
 
 
+def buyer_prices(profile, prods):
+    """Цена для покупателя из «Статистики Ozon»; у демо без базы — выдуманная, но постоянная."""
+    if profile.get("demo") and not profile.get("ozon_data_db"):
+        out = {}
+        for p in prods:
+            h = int(hashlib.md5(str(p["id"]).encode()).hexdigest()[:6], 16)
+            if h % 7:
+                seller = 1500 + h % 30 * 100 - 1
+                out[p["id"]] = {"p": round(seller * (41 + h % 10) / 100), "seller": seller, "n": 1 + h % 10, "near": 0, "at": ""}
+        return out, {"state": "demo", "note": "демо: цены выдуманные"}
+    return SD.product_buyer_prices(profile, prods)
+
+
 def model_ratings(pid, attr):
     """Рейтинг каждой модели магазина — среднее арифметическое рейтингов всех её SKU (у кого есть отзывы):
     {ключ: {r, n — отзывов всего, k — SKU с отзывами, m — SKU в модели}}, пояснение {state, note}."""
@@ -558,6 +571,7 @@ def category_view(pid, key, attr_id, refresh_dict=False):
             vol = VO.parse(v["value"]) if not VO.value_key(v["value"]).startswith("txt:") else None
             add_opt(v["value"], v["id"], vol)
     stock, sinfo = product_stocks(profile, prods)
+    buyer, binfo = buyer_prices(profile, prods)
     rows, brow = [], []
     aid = str(attr["id"])
     for p in prods:
@@ -569,7 +583,7 @@ def category_view(pid, key, attr_id, refresh_dict=False):
                "actual": {"k": VO.key_of(actual), "t": VO.text_of(actual)} if actual else None,
                "cur": {"t": ct, "k": VO.value_key(ct) if len(cur) <= 1 else "txt:" + ct.lower(), "raw": cur},
                "never": bool(is_never(p, never)), "archived": p.get("archived", False),
-               "stock": stock.get(p["id"])}
+               "stock": stock.get(p["id"]), "buyer": buyer.get(p["id"])}
         if not attr["dictionary_id"] and actual and not text:
             for v in VO.generate(actual, s):
                 add_opt(VO.text_of(v), 0, v)
@@ -653,7 +667,7 @@ def category_view(pid, key, attr_id, refresh_dict=False):
         "key": key, "attr": attr, "settings": s, "mode": "text" if text else "vol", "price": price,
         "prices_loaded": (not price) or any("prices" in p for p in prods),
         "options": [{k: o[k] for k in ("k", "t", "id", "n", "n_all", "own", "r", "rn", "rk", "rm") if k in o} for o in options],
-        "rating": rinfo, "stock": sinfo,
+        "rating": rinfo, "stock": sinfo, "buyer": binfo,
         "rows": out_rows, "batches": batches, "plan": {str(k): v for k, v in plan.items()},
         "dict_size": len(options) if attr["dictionary_id"] or text else None,
         "loaded_at": cat.get("loaded_at"), "stat": stat,
