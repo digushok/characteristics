@@ -54,6 +54,9 @@
 - Остаток (2.2.0): `statdb.stocks`/`product_stocks` — «доступно» последнего снимка `snap_stock_cluster` минус заказы FBO после него
   (как `pricing.stock_now` в «Поставках»); товара нет в снимке — 0 только при `dim_product.stock_fbo` = 0, иначе неизвестно.
   Строка — `row["stock"]`, в app.js — `stockHtml`/`stockSum`. Тесты — `tests/test_stocks.py`.
+- Цена покупателя (2.3.0): `statdb.buyer_prices` — медиана `customer_price` последних ≤ 10 заказов FBO за 24 ч с той же ценой
+  продавца, что у самого свежего; без отмен и заграницы, при ≥ 3 заказах Москва→Москва/СПб→СПб только они. Строка —
+  `row["buyer"]`, в app.js — `buyerHtml`. Тесты — `tests/test_buyer.py`.
 - Цены из «Поставок» (2.1.0): `/api/ext/prices` {client_id, items: [{sku, from, to}]} → `extprices.apply`: сверка с Озоном (`refuse`),
   `engine.apply_changes` («Предельная цена», журнал), чтение обратно. На настоящем Озоне не проверено.
 - Команда из «Поставок» (1.14.0): `/api/ext/newbatch` {client_id, skus прошлой партии, vols, prices} → `newbatch.ext_create`

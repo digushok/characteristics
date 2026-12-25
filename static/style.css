@@ -408,16 +408,17 @@ body.server #quitBtn, body.server #dOpen { display: none !important; }
 .vt .hidrow td { background: var(--card); padding: 12px 8px; font-size: 13px; }
 .vt .hidb { display: inline-flex; align-items: center; gap: 6px; margin: 2px 10px 2px 0; padding: 2px 4px 2px 10px; border-radius: 999px; background: var(--field); }
 .vt .bh .tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--accent); color: #fff; margin-left: 8px; vertical-align: 1px; }
-.vt .nm { max-width: 460px; }
-.vt .nm .pname { max-width: 460px; color: var(--ink); }
+.vt .nm { max-width: 360px; }
+.vt .nm .pname { max-width: 360px; color: var(--ink); }
 .vt .nm .ids { color: var(--muted); font-size: 12px; }
 .vt td.vol { font-weight: 600; white-space: nowrap; }
 .vt td.stk { white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
 .vt td.stk .zero { color: var(--err); }
+.vt td.buy { font-weight: 600; }
 .vt td.stk .way { font-size: 12px; font-weight: 400; color: var(--muted); }
 .vt td.cur { white-space: nowrap; color: var(--ink2); }
 .vt td.nw { width: 230px; }
-.vt td.nw select { width: 100%; }
+.vt td.nw select { width: 100%; min-width: 170px; }
 .vt td.nw select.chg { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .vt td.nw select.dup, .vt td.cur.dup { box-shadow: inset 0 0 0 1px var(--err); background: var(--err-soft); color: var(--err); }
 .vt td.nw select.free { box-shadow: inset 0 0 0 1px var(--ok); background: var(--ok-soft); color: var(--ok); }
@@ -526,7 +527,7 @@ body.server #quitBtn, body.server #dOpen { display: none !important; }
   .vt thead th { display: none; padding: 0 0 8px; }
   .vt thead th.ck { display: block; width: auto; }
   .vt thead th.ck::after { content: "выбрать все"; text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 13px; margin-left: 8px; vertical-align: 3px; }
-  .vt tr { display: grid; grid-template-columns: 30px 1fr 1fr 1fr; column-gap: 8px; padding: 10px 2px; border-top: 1px solid var(--line); }
+  .vt tr { display: grid; grid-template-columns: 30px repeat(4, minmax(0, 1fr)); column-gap: 8px; padding: 10px 2px; border-top: 1px solid var(--line); }
   .vt td { display: block; border: 0; padding: 0; min-width: 0; }
   .vt td.ck { grid-row: 1 / span 4; width: auto; padding-top: 2px; }
   .vt td.nm { grid-column: 2 / -1; max-width: none; }
