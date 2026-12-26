@@ -415,6 +415,7 @@ body.server #quitBtn, body.server #dOpen { display: none !important; }
 .vt td.stk { white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
 .vt td.stk .zero { color: var(--err); }
 .vt td.buy { font-weight: 600; }
+.vt .bh .nosale { margin-left: 8px; }
 .vt td.stk .way { font-size: 12px; font-weight: 400; color: var(--muted); }
 .vt td.cur { white-space: nowrap; color: var(--ink2); }
 .vt td.nw { width: 230px; }
@@ -527,7 +528,7 @@ body.server #quitBtn, body.server #dOpen { display: none !important; }
   .vt thead th { display: none; padding: 0 0 8px; }
   .vt thead th.ck { display: block; width: auto; }
   .vt thead th.ck::after { content: "выбрать все"; text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 13px; margin-left: 8px; vertical-align: 3px; }
-  .vt tr { display: grid; grid-template-columns: 30px repeat(4, minmax(0, 1fr)); column-gap: 8px; padding: 10px 2px; border-top: 1px solid var(--line); }
+  .vt tr { display: grid; grid-template-columns: 30px repeat(3, minmax(0, 1fr)); column-gap: 8px; padding: 10px 2px; border-top: 1px solid var(--line); }
   .vt td { display: block; border: 0; padding: 0; min-width: 0; }
   .vt td.ck { grid-row: 1 / span 4; width: auto; padding-top: 2px; }
   .vt td.nm { grid-column: 2 / -1; max-width: none; }

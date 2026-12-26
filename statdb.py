@@ -262,6 +262,50 @@ def product_stocks(profile, prods):
     return out, {"state": "ok", "at": at, "note": ""}
 
 
+def sales(path, shop):
+    """Продажи по FBO за всё время, что их собрала «Статистика Ozon» (hist_posting_item), без отмен.
+    → ({sku: {q — продано штук, last — день последнего заказа по Москве}}, {product_id: sku}, известные SKU,
+    первый день заказов)."""
+    c = connect(path)
+    try:
+        since = (c.execute("SELECT MIN(date_msk) FROM hist_posting_item WHERE shop=? AND scheme='FBO'", (shop,)).fetchone()[0]
+                 if _has_table(c, "hist_posting_item") else None)
+        if not since:
+            raise StatError("«Статистика Ozon» ещё не собрала заказы FBO")
+        out = {str(sku): {"q": int(n or 0), "last": str(last or "")[:10]} for sku, n, last in c.execute(
+            "SELECT sku, SUM(quantity), MAX(date_msk) FROM hist_posting_item WHERE shop=? AND scheme='FBO' "
+            "AND COALESCE(status, '')<>'cancelled' GROUP BY sku", (shop,))}
+        by_pid, known = {}, set(out)
+        if _has_table(c, "dim_product") and {"product_id", "sku"} <= _columns(c, "dim_product"):
+            for pid, sku in c.execute("SELECT product_id, sku FROM dim_product WHERE shop=? AND sku IS NOT NULL", (shop,)):
+                by_pid[str(pid)] = str(sku)
+                known.add(str(sku))
+        return out, by_pid, known, str(since)[:10]
+    except sqlite3.Error as e:
+        raise StatError(f"заказы в базе «Статистики Ozon» не читаются: {e}")
+    finally:
+        c.close()
+
+
+def product_sales(profile, prods):
+    """Продажи FBO товаров [{id, sku}]: ({product_id: {q, last}}, {"state": ok|error, "since", "note"}).
+    q = 0 — «Статистика» товар знает, а заказов не было; товара в ней нет — без записи."""
+    try:
+        path = db_path(profile)
+        got, by_pid, known, since = sales(path, pick_shop(path, profile)[0])
+    except StatError as e:
+        return {}, {"state": "error", "since": "", "note": str(e)}
+    out = {}
+    for p in prods:
+        skus = {str(p.get("sku") or ""), by_pid.get(str(p["id"]), "")} - {""}
+        hit = [got[s] for s in skus if s in got]
+        if hit:
+            out[p["id"]] = {"q": sum(x["q"] for x in hit), "last": max(x["last"] for x in hit)}
+        elif skus & known:
+            out[p["id"]] = {"q": 0, "last": ""}
+    return out, {"state": "ok", "since": since, "note": ""}
+
+
 # цена покупателя: по последним заказам с той же ценой продавца, что у самого свежего
 BUYER_ORDERS = 10           # не больше стольких заказов
 BUYER_HOURS = 24            # и не раньше, чем за столько часов до самого свежего

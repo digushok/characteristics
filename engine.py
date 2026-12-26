@@ -460,6 +460,17 @@ def product_stocks(profile, prods):
     return SD.product_stocks(profile, prods)
 
 
+def product_sales(profile, prods):
+    """Продажи по FBO из «Статистики Ozon»; у демо без базы — выдуманные, но постоянные."""
+    if profile.get("demo") and not profile.get("ozon_data_db"):
+        out = {}
+        for p in prods:
+            h = int(hashlib.md5(f"s{p['id']}".encode()).hexdigest()[:6], 16)
+            out[p["id"]] = {"q": 1 + h % 60, "last": "2026-12-20"} if h % 3 else {"q": 0, "last": ""}
+        return out, {"state": "demo", "since": "", "note": "демо: продажи выдуманные"}
+    return SD.product_sales(profile, prods)
+
+
 def buyer_prices(profile, prods):
     """Цена для покупателя из «Статистики Ozon»; у демо без базы — выдуманная, но постоянная."""
     if profile.get("demo") and not profile.get("ozon_data_db"):
@@ -572,6 +583,7 @@ def category_view(pid, key, attr_id, refresh_dict=False):
             add_opt(v["value"], v["id"], vol)
     stock, sinfo = product_stocks(profile, prods)
     buyer, binfo = buyer_prices(profile, prods)
+    sales, slinfo = product_sales(profile, prods)
     rows, brow = [], []
     aid = str(attr["id"])
     for p in prods:
@@ -583,7 +595,8 @@ def category_view(pid, key, attr_id, refresh_dict=False):
                "actual": {"k": VO.key_of(actual), "t": VO.text_of(actual)} if actual else None,
                "cur": {"t": ct, "k": VO.value_key(ct) if len(cur) <= 1 else "txt:" + ct.lower(), "raw": cur},
                "never": bool(is_never(p, never)), "archived": p.get("archived", False),
-               "stock": stock.get(p["id"]), "buyer": buyer.get(p["id"])}
+               "stock": stock.get(p["id"]), "buyer": buyer.get(p["id"]),
+               "sales": sales.get(p["id"])}
         if not attr["dictionary_id"] and actual and not text:
             for v in VO.generate(actual, s):
                 add_opt(VO.text_of(v), 0, v)
@@ -667,7 +680,7 @@ def category_view(pid, key, attr_id, refresh_dict=False):
         "key": key, "attr": attr, "settings": s, "mode": "text" if text else "vol", "price": price,
         "prices_loaded": (not price) or any("prices" in p for p in prods),
         "options": [{k: o[k] for k in ("k", "t", "id", "n", "n_all", "own", "r", "rn", "rk", "rm") if k in o} for o in options],
-        "rating": rinfo, "stock": sinfo, "buyer": binfo,
+        "rating": rinfo, "stock": sinfo, "buyer": binfo, "sales": slinfo,
         "rows": out_rows, "batches": batches, "plan": {str(k): v for k, v in plan.items()},
         "dict_size": len(options) if attr["dictionary_id"] or text else None,
         "loaded_at": cat.get("loaded_at"), "stat": stat,
