@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Характеристики Ozon</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
@@ -10,6 +10,7 @@
 <meta name="theme-color" content="#ffffff">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="strict.css">
+<link rel="stylesheet" href="mobile.css">
 </head>
 <body>
 <header class="top">
@@ -197,6 +198,8 @@
 <div id="picker" class="picker hidden"><div class="pk-h"><b id="pkTitle"></b><button type="button" class="pk-x" id="pkClose" title="Закрыть">✕</button></div>
   <input id="pkQ" placeholder="Поиск или новое значение" autocomplete="off" enterkeyhint="done"><div id="pkList" class="pk-list"></div></div>
 <div id="toast" class="toast hidden"></div>
+<script>window.M_CFG = { hints: ".card-h p", folds: "#tab-settings .card" };</script>
+<script src="mobile.js"></script>
 <script src="app.js"></script>
 <script src="adalerts.js"></script>
 </body>

@@ -404,7 +404,7 @@ function rowHtml(r, use) {
     for (const m of r.missing || []) opts.push(`<option disabled class="o-cur">${esc(m.t)} — ${esc(m.why)}</option>`);
     sel = `<select data-pid="${r.pid}" class="${ch ? "chg" : ""} ${ch ? (dup ? "dup" : "free") : ""}">${opts.join("")}</select>`;
   } else sel = `<span class="muted small">—</span>`;
-  return `<tr data-pid="${r.pid}" class="${r.never ? "never" : ""} ${SEL.has(r.pid) ? "sel" : ""}">
+  return `<tr data-pid="${r.pid}" data-mk="v:${r.pid}" class="${r.never ? "never" : ""} ${SEL.has(r.pid) ? "sel" : ""}">
     <td class="ck"><input type="checkbox" data-sel="${r.pid}" ${SEL.has(r.pid) ? "checked" : ""}></td>
     <td class="nm"><div class="pname" title="${esc(r.name)}">${esc(r.name)}</div><div class="ids">SKU ${esc(r.sku || "—")} · <span class="offer" data-offer="${r.pid}" title="Изменить артикул">${esc(r.offer_id)} ✎</span> · создан ${esc(dt(r.created_at))}</div></td>
     <td class="vol" data-l="Объём">${r.actual ? esc(r.actual.t) : '<span class="muted">?</span>'}</td>
@@ -413,7 +413,8 @@ function rowHtml(r, use) {
     <td class="stk buy" data-l="Платят">${buyerHtml(r.buyer)}</td>
     <td class="cur ${dup && !ch ? "dup" : ""}" data-l="Сейчас">${esc(r.cur.t || "—")}</td>
     <td class="nw" data-l="Станет">${sel}</td>
-    <td class="st" data-l="Статус">${st}</td></tr>`;
+    <td class="st${/chip (ok|plain)"/.test(st) ? " st-ok" : ""}" data-l="Статус">${st}</td>
+    <td class="m-more-td"><button type="button" class="m-row-btn">Ещё</button></td></tr>`;
 }
 const rub = (t) => VIEW && VIEW.price && t ? `${t} ₽` : t;     // цены — с рублём
 function rowHtmlText(r, ch) {
@@ -423,7 +424,7 @@ function rowHtmlText(r, ch) {
   const sel = r.edit
     ? `<button type="button" class="pickf ${ch ? "chg" : ""} ${f.t ? "" : "empty"}" data-pick="${r.pid}"><span>${esc(rub(f.t) || (VIEW.price ? "вписать цену…" : "выбрать или вписать…"))}${f.t ? rateHtml(optByK(VIEW, f.k)) : ""}</span><i>▾</i></button>`
     : `<span class="muted small">—</span>`;
-  return `<tr data-pid="${r.pid}" class="${r.never ? "never" : ""} ${SEL.has(r.pid) ? "sel" : ""}">
+  return `<tr data-pid="${r.pid}" data-mk="v:${r.pid}" class="${r.never ? "never" : ""} ${SEL.has(r.pid) ? "sel" : ""}">
     <td class="ck"><input type="checkbox" data-sel="${r.pid}" ${SEL.has(r.pid) ? "checked" : ""}></td>
     <td class="nm"><div class="pname" title="${esc(r.name)}">${esc(r.name)}</div><div class="ids">SKU ${esc(r.sku || "—")} · <span class="offer" data-offer="${r.pid}" title="Изменить артикул">${esc(r.offer_id)} ✎</span> · создан ${esc(dt(r.created_at))}</div></td>
     <td class="vol" data-l="Объём">${r.actual ? esc(r.actual.t) : ""}</td>
@@ -432,7 +433,8 @@ function rowHtmlText(r, ch) {
     <td class="stk buy" data-l="Платят">${buyerHtml(r.buyer)}</td>
     <td class="cur cur-t" data-l="Сейчас">${esc(rub(r.cur.t) || "—")}${r.cur.t ? `<div>${rateHtml(optByK(VIEW, r.cur.k))}</div>` : ""}</td>
     <td class="nw" data-l="Станет">${sel}</td>
-    <td class="st" data-l="Статус">${st}</td></tr>`;
+    <td class="st${/chip (ok|plain)"/.test(st) ? " st-ok" : ""}" data-l="Статус">${st}</td>
+    <td class="m-more-td"><button type="button" class="m-row-btn">Ещё</button></td></tr>`;
 }
 function renderSummary(use) {
   use = use || usage();
