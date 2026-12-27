@@ -1,0 +1,89 @@
+/* Компактная мобильная версия (телефон и iPhone Duo): 382 — закрытый Duo, 669×902 — раскрытый в портрете,
+   951×620 — раскрытый в альбомной. Правила с html.m действуют там же, где mobile.js. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }   /* Safari на большом экране Duo сам увеличивал текст */
+
+.m-q, .m-row-btn, .m-more-td { display: none; }
+details.m-more > summary { display: none; }
+
+html.m .m-hint:not(.on) { display: none !important; }
+html.m .m-hint .fold-rest[hidden] { display: inline; }
+html.m .m-hint .fold-q { display: none; }
+html.m .m-q { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin-left: 6px; padding: 0;
+  border: 0; border-radius: 50%; background: var(--field); color: var(--muted); font: 600 13px/1 inherit; vertical-align: 1px; cursor: pointer; }
+html.m .m-q.m-q-line { display: inline-block; width: auto; height: auto; margin: 0 0 6px; padding: 4px 10px; border-radius: 8px; font-size: 12px; }
+html.m details.m-more { margin: 0 0 8px; }
+html.m details.m-more > summary { display: list-item; cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
+html.m .m-row-btn { display: inline-block; border: 0; background: var(--field); color: var(--ink2); border-radius: 8px; padding: 7px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+html.m .m-fold > .card-h { cursor: pointer; }
+html.m .m-fold:not(.m-open) { padding-top: 12px; padding-bottom: 12px; }
+html.m .m-fold:not(.m-open) > .card-h { margin-bottom: 0; }
+html.m .m-fold:not(.m-open) > :not(.card-h) { display: none !important; }
+html.m .m-fold:not(.m-open) > .card-h .actions { display: none; }
+html.m .m-fold > .card-h h2::after { content: " ›"; color: var(--muted); }
+html.m .m-fold.m-open > .card-h h2::after { content: " ⌄"; }
+
+/* ---- «Характеристики»: телефон и Duo ---- */
+@media (max-width: 700px) {
+  /* товар в три строки: название; объём, остаток, «Станет»; статус — только когда есть что сказать */
+  .vt tbody tr[data-mk] { grid-template-columns: 26px 54px 54px minmax(0, 1fr) auto; column-gap: 6px; padding: 8px 2px; }
+  .vt tbody tr[data-mk] > td.nm { grid-column: 2 / -1; }
+  .vt tbody tr[data-mk] > td.m-more-td { display: block; grid-column: 2 / -1; margin-top: 6px; }
+  .vt tbody tr[data-mk]:not(.m-open) > td.ck { grid-row: 1 / span 3; }
+  .vt tbody tr[data-mk]:not(.m-open) .ids,
+  .vt tbody tr[data-mk]:not(.m-open) > td.cur,
+  .vt tbody tr[data-mk]:not(.m-open) > td.stk[data-l="Продано FBO"],
+  .vt tbody tr[data-mk]:not(.m-open) > td.stk.buy,
+  .vt tbody tr[data-mk]:not(.m-open) > td.st.st-ok { display: none; }
+  .vt tbody tr[data-mk]:not(.m-open) .nm .pname { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13px; }
+  .vt tbody tr[data-mk]:not(.m-open) > td.vol { grid-column: 2; grid-row: 2; margin-top: 4px; }
+  .vt tbody tr[data-mk]:not(.m-open) > td.stk[data-l="Остаток"] { grid-column: 3; grid-row: 2; margin-top: 4px; }
+  .vt tbody tr[data-mk]:not(.m-open) > td.nw { grid-column: 4; grid-row: 2; margin-top: 4px; align-self: end; }
+  .vt tbody tr[data-mk]:not(.m-open) > td.m-more-td { grid-column: 5; grid-row: 2; margin-top: 4px; align-self: end; }
+  .vt tbody tr[data-mk]:not(.m-open) > td.st { grid-column: 2 / -1; grid-row: 3; margin-top: 4px; }
+  .vt tbody tr[data-mk]:not(.m-open) .dup-who { display: inline; margin-left: 6px; }
+  .vt tbody tr[data-mk]:not(.m-open) select, .vt tbody tr[data-mk]:not(.m-open) .pickf { width: 100%; padding-top: 6px; padding-bottom: 6px; }
+  .vt tbody tr[data-mk] .m-row-btn { padding: 8px 9px; }
+
+  /* заголовок партии компактнее: список объёмов и так виден в строках */
+  .vt .bh .vols { display: none; }
+  .vt .bh .btn.sm { padding: 5px 9px; font-size: 12.5px; }
+
+  /* нижняя панель ниже, версия программы — только в «Настройках»/на компьютере */
+  .actionbar-in { gap: 6px; padding: 6px 12px 8px; }
+  .summary .k b { font-size: 14px; }
+  .summary .k span { font-size: 10.5px; }
+  .actionbar .btn.lg { padding-top: 9px; padding-bottom: 9px; }
+  main { padding-bottom: 130px; }
+}
+@media (min-width: 600px) and (max-width: 700px) {
+  html.m, html.m body { font-size: 14px; }
+  .vt tbody { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; align-items: start; }
+  .vt tbody > tr:not([data-mk]) { grid-column: 1 / -1; }
+}
+@media (max-width: 700px) { .foot-bar { position: static; height: auto; padding: 4px 10px 8px; background: none; border: 0; } .actionbar { bottom: 0; padding-bottom: env(safe-area-inset-bottom); } .vt tr, .vt tbody { min-width: 0; } }
+@media (max-width: 700px) { .vt tbody tr[data-mk] td.nw select, .vt tbody tr[data-mk] td.nw .pickf { width: 100%; min-width: 0; max-width: 100%; } }
+@media (min-width: 600px) and (max-width: 700px) { .vt tbody { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+@media (max-width: 700px) {
+  .vt tbody tr[data-mk]:not(.m-open) > td.nw { grid-column: 4 / -1; }
+  .vt tbody tr[data-mk]:not(.m-open) > td.m-more-td { grid-column: 5; grid-row: 3; justify-self: end; }
+  .vt tbody tr[data-mk]:not(.m-open) > td.st { grid-column: 2 / 5; align-self: center; }
+}
+/* раскрытый Duo в альбомной (951 px): таблица как на компьютере, но влезает без прокрутки вбок */
+@media (min-width: 701px) and (max-width: 1000px) {
+  html.m .vt th, html.m .vt td { padding-left: 3px; padding-right: 3px; font-size: 12.5px; }
+  html.m .vt th { width: auto !important; white-space: normal; letter-spacing: 0; }
+  html.m .vt td.nm { max-width: 190px; min-width: 150px; }
+  html.m .vt td.nm .pname { white-space: normal; max-width: none; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  html.m .vt .ids { display: none; }
+  html.m .vt .ids:has(.offer) { display: block; font-size: 0; }
+  html.m .vt .ids .offer { font-size: 11.5px; }
+  html.m .vt td.nw select, html.m .vt td.nw .pickf { width: 150px; min-width: 0; }
+  html.m .vt td.st { white-space: normal; }
+  html.m .vt .bh .vols { display: none; }
+}
+@media (max-width: 700px) { .vt thead.stuck, .vt thead.stuck th { transform: none !important; box-shadow: none; } }
+@media (max-width: 700px) {
+  .top { padding-top: env(safe-area-inset-top); }
+  #tab-main .form3 .fld:last-child { font-size: 0; line-height: 0; }
+  #tab-main .form3 .fld:last-child .btn { font-size: 13px; line-height: normal; }
+}
